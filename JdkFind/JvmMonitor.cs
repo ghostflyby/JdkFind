@@ -1,158 +1,68 @@
 using System.Runtime.CompilerServices;
-using System.Security;
 using System.Threading.Channels;
 
 namespace JdkFind;
 
 /// <summary>
-///     Options for <see cref="JvmMonitor" />.
+///     A long-running view of the machine's JVMs, shared by any number of
+///     subscribers. The monitor scans once when it starts — on the first
+///     <see cref="WatchAsync" /> or <see cref="StartAsync" /> — and rescans on
+///     its poll interval, when a watched directory reports a change, on
+///     <see cref="RequestRefresh" /> and when the finder is replaced through
+///     <see cref="UpdateFinder" />. Every scan publishes one snapshot to every
+///     subscriber: each <see cref="WatchAsync" /> stream receives the current
+///     state first and then one <see cref="JvmUpdate" /> per scan, with deltas
+///     relative to the update before it, so a slow consumer observes fewer, later
+///     snapshots rather than a growing queue.
+///     A scan walks the directories and reads the release files; the runtime
+///     probe — one java process per installation — runs only for installations
+///     that appeared, changed or failed to probe last time. A scan that throws
+///     does not end monitoring: the failure is reported and the next trigger
+///     retries. The monitor runs until <see cref="DisposeAsync" />, which ends
+///     every stream gracefully.
 /// </summary>
-public sealed record JvmMonitorOptions
-{
-    /// <summary>
-    ///     How often the monitor rescans the configured sources. Zero or negative
-    ///     disables timed rescans; <see cref="JvmMonitor.RequestRefresh" /> still
-    ///     forces one.
-    /// </summary>
-    public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(30);
-
-    /// <summary>
-    ///     Watch each located home directory recursively. Every write under a home
-    ///     can affect whether the installation is runnable — an upgrade may replace
-    ///     <c>lib</c>, <c>bin</c> or the release file in any order — so nested
-    ///     changes matter. Polling remains the correctness baseline: watch
-    ///     descriptors can be exhausted, event queues can overflow, and a watched
-    ///     path does not follow symbolic-link retargets.
-    /// </summary>
-    public bool WatchHomes { get; init; } = true;
-
-    /// <summary>
-    ///     How long file-system events must stay quiet before a scan starts. A
-    ///     package upgrade writes many files; probing the installation mid-write can
-    ///     run a half-replaced <c>java</c>. The monitor restarts this window on every
-    ///     event, so a burst produces one scan after it settles. Zero disables the
-    ///     quiet period.
-    /// </summary>
-    public TimeSpan SettleInterval { get; init; } = TimeSpan.FromMilliseconds(500);
-}
-
-/// <summary>
-///     One monitor scan: the complete current state plus the changes relative to
-///     the previous update the monitor emitted.
-/// </summary>
-public sealed record JvmUpdate
-{
-    /// <summary>The complete set of JVMs visible at scan time, in discovery order.
-    /// Entries that resolve to the same physical directory collapse to the first
-    /// reported one, even when <see cref="JdkFinder.DeduplicateHomes" /> is disabled.</summary>
-    public required IReadOnlyList<Jvm> Snapshot { get; init; }
-
-    /// <summary>Homes that appeared since the previous update.</summary>
-    public required IReadOnlyList<Jvm> Added { get; init; }
-
-    /// <summary>Homes that disappeared since the previous update.</summary>
-    public required IReadOnlyList<Jvm> Removed { get; init; }
-
-    /// <summary>Homes whose metadata changed since the previous update.</summary>
-    public required IReadOnlyList<JvmChange> Changed { get; init; }
-
-    /// <summary>Diffs two snapshots by canonical home path; the first update
-    /// against an empty snapshot reports every home as added. The monitor
-    /// identifies an installation by its physical directory, so duplicate entries
-    /// collapse to the first reported one even when
-    /// <see cref="JdkFinder.DeduplicateHomes" /> is disabled.</summary>
-    internal static JvmUpdate Diff(IReadOnlyList<Jvm> previous, IReadOnlyList<Jvm> current)
-    {
-        var previousByKey = new Dictionary<string, Jvm>(PathComparison.Comparer);
-        foreach (var jvm in previous)
-            previousByKey[Identity(jvm)] = jvm;
-
-        var currentKeys = new HashSet<string>(PathComparison.Comparer);
-        var unique = new List<Jvm>(current.Count);
-        var added = new List<Jvm>();
-        var changed = new List<JvmChange>();
-
-        foreach (var jvm in current)
-        {
-            var key = Identity(jvm);
-            if (!currentKeys.Add(key))
-                continue;
-
-            unique.Add(jvm);
-            if (!previousByKey.TryGetValue(key, out var before))
-                added.Add(jvm);
-            else if (!before.Equals(jvm))
-                changed.Add(new JvmChange { Previous = before, Current = jvm });
-        }
-
-        var removedKeys = new HashSet<string>(PathComparison.Comparer);
-        var removed = new List<Jvm>();
-        foreach (var jvm in previous)
-        {
-            var key = Identity(jvm);
-            if (!currentKeys.Contains(key) && removedKeys.Add(key))
-                removed.Add(jvm);
-        }
-
-        return new JvmUpdate
-        {
-            Snapshot = unique.AsReadOnly(),
-            Added = added,
-            Removed = removed,
-            Changed = changed,
-        };
-    }
-
-    internal static string Identity(Jvm jvm) => JdkFinder.GetDeduplicationKey(jvm.Home.FullName);
-}
-
-/// <summary>A JVM whose metadata changed between two monitor scans.</summary>
-public sealed record JvmChange
-{
-    /// <summary>The JVM as the previous update reported it.</summary>
-    public required Jvm Previous { get; init; }
-
-    /// <summary>The JVM as the current update reports it.</summary>
-    public required Jvm Current { get; init; }
-}
-
-/// <summary>
-///     A long-running view of the machine's JVMs. The monitor scans once when
-///     <see cref="WatchAsync" /> starts and then rescans on its poll interval,
-///     on <see cref="RequestRefresh" />, when the finder is replaced through
-///     <see cref="UpdateFinder" />, or when a located home reports a file-system
-///     change. Homes are watched recursively, and a burst of events is debounced
-///     until it stays quiet for <see cref="JvmMonitorOptions.SettleInterval" />
-///     before the scan starts. Every update carries the complete snapshot; the
-///     deltas are relative to the update the caller last received.
-/// </summary>
-public sealed class JvmMonitor
+public sealed class JvmMonitor : IAsyncDisposable
 {
     private static readonly TimeSpan MaxInterval = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
 
     private readonly JvmMonitorOptions _options;
-    private readonly Channel<byte> _refreshRequests;
     private readonly Func<TimeSpan, CancellationToken, Task> _quietDelay;
+    private readonly Func<Action, IDirectoryWatcher>? _watcherFactory;
+    private readonly object _sync = new();
+    private readonly List<Channel<IReadOnlyList<Jvm>>> _subscriptions = [];
+    private readonly AsyncSignal _signal = new();
+    private readonly JvmProbeCache _probeCache = new();
     private JdkFinder _finder;
-    private int _active;
-    private long _activityVersion;
+    private IReadOnlyList<Jvm> _current = [];
+    private bool _hasCurrent;
+    private Exception? _lastError;
+    private long _activity;
+    private CancellationTokenSource? _stop;
+    private Task? _loop;
+    private bool _loopEnding;
+    private TaskCompletionSource _firstScan = NewFirstScan();
+    private volatile bool _disposed;
 
-    /// <summary>Creates a monitor over <paramref name="finder" />.</summary>
+    /// <summary>Creates a monitor over <paramref name="finder" />. Nothing runs
+    /// until <see cref="WatchAsync" /> or <see cref="StartAsync" />.</summary>
     public JvmMonitor(JdkFinder finder, JvmMonitorOptions? options = null)
-        : this(finder, options, static (interval, token) => Task.Delay(interval, token))
+        : this(finder, options, static (interval, token) => Task.Delay(interval, token),
+            onChange => new FileSystemDirectoryWatcher(onChange))
     {
     }
 
     internal JvmMonitor(
         JdkFinder finder,
         JvmMonitorOptions? options,
-        Func<TimeSpan, CancellationToken, Task> quietDelay)
+        Func<TimeSpan, CancellationToken, Task> quietDelay,
+        Func<Action, IDirectoryWatcher>? watcherFactory)
     {
         ArgumentNullException.ThrowIfNull(finder);
         ArgumentNullException.ThrowIfNull(quietDelay);
         _finder = finder;
         _options = options ?? new JvmMonitorOptions();
         _quietDelay = quietDelay;
+        _watcherFactory = watcherFactory;
 
         if (_options.PollInterval > MaxInterval)
             throw new ArgumentOutOfRangeException(nameof(options), _options.PollInterval,
@@ -160,252 +70,330 @@ public sealed class JvmMonitor
         if (_options.SettleInterval > MaxInterval)
             throw new ArgumentOutOfRangeException(nameof(options), _options.SettleInterval,
                 "The settle interval is too long for the system timer.");
-
-        _refreshRequests = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
-        {
-            FullMode = BoundedChannelFullMode.DropOldest,
-            SingleReader = true,
-            SingleWriter = false,
-        });
     }
+
+    /// <summary>The most recent snapshot, in discovery order. Empty before the
+    /// first scan completed.</summary>
+    public IReadOnlyList<Jvm> Current => Volatile.Read(ref _current);
+
+    /// <summary>The error that failed the most recent scan, or null when it
+    /// succeeded.</summary>
+    public Exception? LastError => Volatile.Read(ref _lastError);
+
+    /// <summary>Raised when a scan fails. Monitoring continues and the next
+    /// trigger retries. Exceptions thrown by handlers are swallowed: a faulty
+    /// handler must not end monitoring.</summary>
+    public event EventHandler<JvmScanFailedEventArgs>? ScanFailed;
 
     /// <summary>
-    ///     Replaces the finder future scans use — the input-side hook for callers
-    ///     that own the environment and therefore know when it changed. The next
-    ///     scan diffs against the previous snapshot, so sources that disappear and
-    ///     appear surface through <see cref="JvmUpdate.Removed" /> and
-    ///     <see cref="JvmUpdate.Added" />, and a home reported by a different
-    ///     provider set surfaces through <see cref="JvmUpdate.Changed" />.
+    ///     Starts the monitor when it is not running and completes once the
+    ///     initial scan has finished, successfully or not. <see cref="WatchAsync" />
+    ///     starts the monitor on its own; this is for callers that want the first
+    ///     scan done before they subscribe, or a hosted-service style start.
     /// </summary>
-    public void UpdateFinder(JdkFinder finder)
+    public async Task StartAsync(CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(finder);
-        Volatile.Write(ref _finder, finder);
-        RequestRefresh();
-    }
+        Task firstScan;
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            StartLocked();
+            firstScan = _firstScan.Task;
+        }
 
-    /// <summary>Requests a scan; repeated requests collapse into one pending scan.
-    /// A request extends the settle window because the caller is reacting to a
-    /// change; the poll timer deliberately does not.</summary>
-    public void RequestRefresh()
-    {
-        Interlocked.Increment(ref _activityVersion);
-        _refreshRequests.Writer.TryWrite(0);
+        await firstScan.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
     ///     Streams updates until <paramref name="cancellationToken" /> is
-    ///     cancelled. The first item is the initial scan, so its
-    ///     <see cref="JvmUpdate.Added" /> list contains every visible home. Scans
-    ///     are demand-driven: the next scan starts when the caller requests the
-    ///     next update, so a slow consumer observes fewer, later snapshots rather
-    ///     than a growing queue. A monitor supports one active enumeration at a
-    ///     time; dispose the enumerator or cancel the token to release it.
+    ///     cancelled or the monitor is disposed. The first item is the current
+    ///     state, so its <see cref="JvmUpdate.Added" /> list contains every visible
+    ///     installation; after that comes one item per scan. Updates are
+    ///     conflated to the latest: a consumer that falls behind receives fewer,
+    ///     later updates with deltas relative to the last update it received.
+    ///     Disposing the enumerator ends the subscription.
     /// </summary>
     public async IAsyncEnumerable<JvmUpdate> WatchAsync(
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (Interlocked.CompareExchange(ref _active, 1, 0) != 0)
-        {
-            throw new InvalidOperationException(
-                "A JvmMonitor supports one active WatchAsync enumeration at a time.");
-        }
-
-        var watchers = new Dictionary<string, WatchedHome>(PathComparison.Comparer);
-        CancellationTokenSource? stop = null;
-        PeriodicTimer? timer = null;
-        Task? timerPump = null;
+        var subscription = Subscribe();
         try
         {
-            stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var token = stop.Token;
-
-            var previous = (IReadOnlyList<Jvm>)Array.Empty<Jvm>();
-            var current = await ScanAsync(token).ConfigureAwait(false);
-            var update = JvmUpdate.Diff(previous, current);
-            previous = update.Snapshot;
-
-            // Activate watchers before the caller sees the snapshot: otherwise a
-            // change between the update and the next MoveNext would be missed.
-            if (_options.WatchHomes)
-                ReconcileWatchers(update.Snapshot, watchers);
-            yield return update;
-
-            if (_options.PollInterval > TimeSpan.Zero)
+            var previous = (IReadOnlyList<Jvm>)[];
+            await foreach (var snapshot in subscription.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
-                timer = new PeriodicTimer(_options.PollInterval);
-                timerPump = PumpAsync(timer, token);
-            }
-
-            while (true)
-            {
-                await _refreshRequests.Reader.ReadAsync(token).ConfigureAwait(false);
-
-                // An upgrade writes in bursts; wait until the burst has been quiet
-                // for the settle window so the scan cannot probe a half-replaced home.
-                await WaitForQuietAsync(token).ConfigureAwait(false);
-
-                // Scans are serialized; everything requested while one was running
-                // is satisfied by the next scan.
-                while (_refreshRequests.Reader.TryRead(out _))
-                {
-                }
-
-                current = await ScanAsync(token).ConfigureAwait(false);
-                update = JvmUpdate.Diff(previous, current);
+                var update = JvmDiff.Compute(previous, snapshot);
                 previous = update.Snapshot;
-
-                if (_options.WatchHomes)
-                    ReconcileWatchers(update.Snapshot, watchers);
                 yield return update;
             }
         }
         finally
         {
-            try
-            {
-                stop?.Cancel();
-                foreach (var watchedHome in watchers.Values)
-                    watchedHome.Watcher.Dispose();
-
-                if (timerPump is not null)
-                {
-                    try
-                    {
-                        // Cancel first, then let the pump observe it; disposing the
-                        // timer before the pump finishes can make it throw
-                        // ObjectDisposedException out of this finally.
-                        await timerPump.ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        // Shutdown.
-                    }
-                    catch (ObjectDisposedException)
-                    {
-                        // A pump that raced with timer disposal.
-                    }
-                }
-            }
-            finally
-            {
-                timer?.Dispose();
-                stop?.Dispose();
-                Volatile.Write(ref _active, 0);
-            }
+            Unsubscribe(subscription);
         }
     }
-
-    private Task<IReadOnlyList<Jvm>> ScanAsync(CancellationToken cancellationToken) =>
-        Volatile.Read(ref _finder).LocateAsync(cancellationToken);
-
-    private async Task PumpAsync(PeriodicTimer timer, CancellationToken cancellationToken)
-    {
-        while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
-            RequestPoll();
-    }
-
-    /// <summary>Wakes the scan loop without extending the quiet window; the poll
-    /// timer must not feed its own debounce.</summary>
-    private void RequestPoll() => _refreshRequests.Writer.TryWrite(0);
 
     /// <summary>
-    ///     Incrementally reconciles one recursive watcher per canonical home. Homes
-    ///     that are still present keep their watcher; only additions, removals and a
-    ///     changed reported path (for example a retargeted symlink) create or drop
-    ///     one. A home that cannot be watched still participates through polling.
+    ///     Requests a scan; repeated requests collapse into one pending scan. The
+    ///     scan still waits for the file system to settle
+    ///     (<see cref="JvmMonitorOptions.SettleInterval" />).
     /// </summary>
-    private void ReconcileWatchers(
-        IReadOnlyList<Jvm> snapshot, Dictionary<string, WatchedHome> watchers)
+    public void RequestRefresh()
     {
-        var seen = new HashSet<string>(PathComparison.Comparer);
-        foreach (var jvm in snapshot)
+        if (!_disposed)
+            _signal.Pulse();
+    }
+
+    /// <summary>
+    ///     Replaces the finder future scans use and triggers one — the input-side
+    ///     hook for callers that own the environment and therefore know when it
+    ///     changed, since a <see cref="JdkFinder" /> reads its environment when it
+    ///     is built. Sources that disappear and appear surface through
+    ///     <see cref="JvmUpdate.Removed" /> and <see cref="JvmUpdate.Added" />, a
+    ///     home reported differently through <see cref="JvmUpdate.Changed" />, and
+    ///     a new source order through the order of <see cref="JvmUpdate.Snapshot" />.
+    /// </summary>
+    public void UpdateFinder(JdkFinder finder)
+    {
+        ArgumentNullException.ThrowIfNull(finder);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        Volatile.Write(ref _finder, finder);
+        RequestRefresh();
+    }
+
+    /// <summary>
+    ///     Stops the monitor. Every active <see cref="WatchAsync" /> stream ends
+    ///     gracefully after the scan in flight completes; <see cref="Current" />
+    ///     stays readable. Idempotent, and harmless before the monitor started.
+    /// </summary>
+    public async ValueTask DisposeAsync()
+    {
+        CancellationTokenSource? stop;
+        Task? loop;
+        lock (_sync)
         {
-            var identity = JvmUpdate.Identity(jvm);
-            if (!seen.Add(identity))
-                continue;
-
-            var homePath = jvm.Home.FullName;
-            if (watchers.TryGetValue(identity, out var existing))
-            {
-                if (PathComparison.Comparer.Equals(existing.Path, homePath) && !existing.Failed)
-                    continue;
-
-                existing.Watcher.Dispose();
-                watchers.Remove(identity);
-            }
-
-            if (TryCreateWatcher(homePath) is { } watchedHome)
-                watchers[identity] = watchedHome;
+            _disposed = true;
+            foreach (var subscription in _subscriptions)
+                subscription.Writer.TryComplete();
+            _subscriptions.Clear();
+            stop = _stop;
+            loop = _loop;
         }
 
-        List<string>? removed = null;
-        foreach (var identity in watchers.Keys)
-        {
-            if (!seen.Contains(identity))
-                (removed ??= []).Add(identity);
-        }
-
-        if (removed is null)
+        if (loop is null)
             return;
 
-        foreach (var identity in removed)
-        {
-            watchers[identity].Watcher.Dispose();
-            watchers.Remove(identity);
-        }
-    }
-
-    private WatchedHome? TryCreateWatcher(string homePath)
-    {
-        FileSystemWatcher? watcher = null;
+        // Cancelled outside the lock: the loop's shutdown path takes it too.
+        stop?.Cancel();
         try
         {
-            watcher = new FileSystemWatcher(homePath)
-            {
-                IncludeSubdirectories = true,
-                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName |
-                               NotifyFilters.LastWrite | NotifyFilters.Size,
-            };
-            var watchedHome = new WatchedHome(homePath, watcher);
-            watcher.Changed += OnFileSystemEvent;
-            watcher.Created += OnFileSystemEvent;
-            watcher.Deleted += OnFileSystemEvent;
-            watcher.Renamed += OnRenamed;
-            watcher.Error += (_, _) =>
-            {
-                // An overflow or a dead handle: let the next scan recreate the
-                // watcher instead of silently degrading to polling.
-                watchedHome.Failed = true;
-                RequestRefresh();
-            };
-            watcher.EnableRaisingEvents = true;
-            return watchedHome;
+            await loop.ConfigureAwait(false);
         }
-        catch (Exception exception) when (
-            exception is IOException or UnauthorizedAccessException or ArgumentException or SecurityException)
+        catch (OperationCanceledException)
         {
-            watcher?.Dispose();
-            return null;
+            // The loop was told to stop.
+        }
+        finally
+        {
+            lock (_sync)
+            {
+                if (ReferenceEquals(_stop, stop))
+                    _stop = null;
+            }
+
+            stop?.Dispose();
         }
     }
 
-    /// <summary>Waits until no file-system activity arrives for the settle interval.
-    /// The activity version is bumped by watcher events and explicit refreshes, not
-    /// by the poll timer, so polling cannot keep restarting its own quiet window.
-    /// The scan therefore starts only after an upgrade's write burst has stopped.</summary>
+    private Channel<IReadOnlyList<Jvm>> Subscribe()
+    {
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            StartLocked();
+
+            var subscription = Channel.CreateBounded<IReadOnlyList<Jvm>>(new BoundedChannelOptions(1)
+            {
+                // A subscriber that falls behind keeps the newest snapshot only.
+                FullMode = BoundedChannelFullMode.DropOldest,
+                SingleReader = true,
+                SingleWriter = false,
+            });
+
+            // A late subscriber starts from the current state rather than
+            // waiting for the next scan.
+            if (_hasCurrent)
+                subscription.Writer.TryWrite(_current);
+            _subscriptions.Add(subscription);
+            return subscription;
+        }
+    }
+
+    private void Unsubscribe(Channel<IReadOnlyList<Jvm>> subscription)
+    {
+        lock (_sync)
+        {
+            _subscriptions.Remove(subscription);
+            subscription.Writer.TryComplete();
+        }
+    }
+
+    /// <summary>Callers hold <see cref="_sync" />.</summary>
+    private void StartLocked()
+    {
+        // A loop that is ending cannot serve the new subscriber; a fresh one starts.
+        if (_loop is { IsCompleted: false } && !_loopEnding)
+            return;
+
+        _loopEnding = false;
+        _firstScan = NewFirstScan();
+        var stop = new CancellationTokenSource();
+        _stop = stop;
+        _loop = Task.Run(() => RunAsync(stop.Token));
+    }
+
+    private async Task RunAsync(CancellationToken cancellationToken)
+    {
+        using var watcher = _options.WatchFileSystem ? _watcherFactory?.Invoke(OnFileActivity) : null;
+        Task? pump = null;
+        try
+        {
+            // Requests made before the start are satisfied by the initial scan.
+            _signal.Drain();
+            await ScanAsync(watcher, cancellationToken).ConfigureAwait(false);
+            _firstScan.TrySetResult();
+
+            if (_options.PollInterval > TimeSpan.Zero)
+                pump = PumpAsync(_options.PollInterval, cancellationToken);
+
+            while (true)
+            {
+                await _signal.WaitAsync(cancellationToken).ConfigureAwait(false);
+
+                // An installation is written in bursts; wait until the burst has
+                // been quiet for the settle window so the scan cannot probe a
+                // half-replaced home.
+                await WaitForQuietAsync(cancellationToken).ConfigureAwait(false);
+
+                // Everything requested until now is satisfied by this scan; a
+                // request arriving during it triggers the next one.
+                _signal.Drain();
+                await ScanAsync(watcher, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // Stopped by DisposeAsync.
+        }
+        finally
+        {
+            // The pump owns its timer and observes the cancellation there; it is
+            // awaited before the subscriptions end so no pulse outlives the loop.
+            if (pump is not null)
+            {
+                try
+                {
+                    await pump.ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Shutdown.
+                }
+            }
+
+            _firstScan.TrySetResult();
+            EndSubscriptions();
+        }
+    }
+
+    private async Task ScanAsync(IDirectoryWatcher? watcher, CancellationToken cancellationToken)
+    {
+        IReadOnlyList<Jvm> snapshot;
+        var finder = Volatile.Read(ref _finder);
+        try
+        {
+            // The directory walk is cheap; the runtime probe runs for what
+            // changed only.
+            var scanned = await (finder with { ProbeRuntimeProperties = false })
+                .LocateAsync(cancellationToken).ConfigureAwait(false);
+            snapshot = await _probeCache.ResolveAsync(scanned, finder, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            // A throwing provider must not end monitoring; the next trigger retries.
+            RecordFailure(exception);
+            return;
+        }
+
+        Volatile.Write(ref _lastError, null);
+        watcher?.Watch(GetWatchDirectories(snapshot));
+        Publish(snapshot);
+    }
+
+    /// <summary>The directories to watch for a snapshot, in snapshot order, each
+    /// listed once.</summary>
+    private static string[] GetWatchDirectories(IReadOnlyList<Jvm> snapshot)
+    {
+        var directories = new List<string>();
+        var seen = new HashSet<string>(PathComparison.Comparer);
+        foreach (var jvm in snapshot)
+            foreach (var directory in JavaHomeLayout.GetWatchDirectories(jvm.Home.FullName))
+                if (seen.Add(directory))
+                    directories.Add(directory);
+
+        return [.. directories];
+    }
+
+    private void Publish(IReadOnlyList<Jvm> snapshot)
+    {
+        lock (_sync)
+        {
+            Volatile.Write(ref _current, snapshot);
+            _hasCurrent = true;
+            foreach (var subscription in _subscriptions)
+                subscription.Writer.TryWrite(snapshot);
+        }
+    }
+
+    private void EndSubscriptions()
+    {
+        lock (_sync)
+        {
+            _loopEnding = true;
+            foreach (var subscription in _subscriptions)
+                subscription.Writer.TryComplete();
+            _subscriptions.Clear();
+        }
+    }
+
+    /// <summary>The poll ticks. A tick is a request like any other: it does not
+    /// count as file-system activity, so polling cannot feed its own settle window.</summary>
+    private async Task PumpAsync(TimeSpan interval, CancellationToken cancellationToken)
+    {
+        using var timer = new PeriodicTimer(interval);
+        while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            _signal.Pulse();
+    }
+
+    /// <summary>Waits until the file system has been quiet for the settle
+    /// interval. Only directory watcher events count as activity: poll and
+    /// refresh requests pass through one window without restarting it.</summary>
     private async Task WaitForQuietAsync(CancellationToken cancellationToken)
     {
         var settleInterval = _options.SettleInterval;
         if (settleInterval <= TimeSpan.Zero)
             return;
 
-        var observed = Volatile.Read(ref _activityVersion);
+        var observed = Volatile.Read(ref _activity);
         while (true)
         {
             await _quietDelay(settleInterval, cancellationToken).ConfigureAwait(false);
 
-            var current = Volatile.Read(ref _activityVersion);
+            var current = Volatile.Read(ref _activity);
             if (current == observed)
                 return;
 
@@ -413,16 +401,50 @@ public sealed class JvmMonitor
         }
     }
 
-    private void OnFileSystemEvent(object sender, FileSystemEventArgs e) => RequestRefresh();
-
-    private void OnRenamed(object sender, RenamedEventArgs e) => RequestRefresh();
-
-    private sealed class WatchedHome(string path, FileSystemWatcher watcher)
+    private void OnFileActivity()
     {
-        internal string Path { get; } = path;
+        Interlocked.Increment(ref _activity);
+        _signal.Pulse();
+    }
 
-        internal FileSystemWatcher Watcher { get; } = watcher;
+    private void RecordFailure(Exception exception)
+    {
+        Volatile.Write(ref _lastError, exception);
+        try
+        {
+            ScanFailed?.Invoke(this, new JvmScanFailedEventArgs(exception));
+        }
+        catch (Exception)
+        {
+            // A faulty handler must not end monitoring.
+        }
+    }
 
-        internal volatile bool Failed;
+    private static TaskCompletionSource NewFirstScan() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>A coalescing wake-up: any number of pulses between reads is one
+    /// pending signal.</summary>
+    private sealed class AsyncSignal
+    {
+        private readonly Channel<byte> _channel = Channel.CreateBounded<byte>(new BoundedChannelOptions(1)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest,
+            SingleReader = true,
+            SingleWriter = false,
+        });
+
+        internal void Pulse() => _channel.Writer.TryWrite(0);
+
+        internal async Task WaitAsync(CancellationToken cancellationToken)
+        {
+            await _channel.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        internal void Drain()
+        {
+            while (_channel.Reader.TryRead(out _))
+            {
+            }
+        }
     }
 }

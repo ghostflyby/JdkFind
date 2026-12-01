@@ -18,11 +18,15 @@ public class JvmObservableMonitorTests : IDisposable
         public IEnumerable<string> GetJavaHomes() => homes;
     }
 
-    private sealed class ThrowingProvider : IJvmProvider
+    /// <summary>Fails its first scan, then reports normally.</summary>
+    private sealed class FlakyProvider(IReadOnlyList<string> homes) : IJvmProvider
     {
-        public string Name => "throwing";
+        private int _calls;
 
-        public IEnumerable<string> GetJavaHomes() => throw new InvalidOperationException("boom");
+        public string Name => "flaky";
+
+        public IEnumerable<string> GetJavaHomes() =>
+            Interlocked.Increment(ref _calls) == 1 ? throw new InvalidOperationException("boom") : homes;
     }
 
     private sealed class InlineSynchronizationContext : SynchronizationContext
@@ -52,9 +56,11 @@ public class JvmObservableMonitorTests : IDisposable
         }
     }
 
-    private static JvmMonitor CreateMonitor(IReadOnlyList<string> homes) =>
-        new(new JdkFinder { Providers = [new StubProvider("stub", homes)], ProbeRuntimeProperties = false },
-            new JvmMonitorOptions { PollInterval = TimeSpan.Zero, WatchHomes = false, SettleInterval = TimeSpan.Zero });
+    private static JvmMonitor CreateMonitor(IJvmProvider provider) =>
+        new(new JdkFinder { Providers = [provider], ProbeRuntimeProperties = false },
+            new JvmMonitorOptions { PollInterval = TimeSpan.Zero, WatchFileSystem = false, SettleInterval = TimeSpan.Zero });
+
+    private static List<string> Homes(JvmObservableMonitor state) => [.. state.Jvms.Select(jvm => jvm.Home.FullName)];
 
     /// <summary>Waits for a property notification that satisfies
     /// <paramref name="condition" />; the initial check covers an update that
@@ -88,7 +94,7 @@ public class JvmObservableMonitorTests : IDisposable
     {
         var first = TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21");
         var homes = new List<string> { first };
-        var monitor = CreateMonitor(homes);
+        await using var monitor = CreateMonitor(new StubProvider("stub", homes));
         await using var state = JvmObservableMonitor.Start(monitor, synchronizationContext: null);
 
         await WaitForAsync(state, () => state.LastUpdated is not null);
@@ -96,7 +102,8 @@ public class JvmObservableMonitorTests : IDisposable
         Assert.Null(state.LastError);
         Assert.NotNull(state.LastUpdate);
         Assert.NotNull(state.LastUpdated);
-        Assert.Equal(first, state.Jvms[0].Home.FullName);
+        Assert.Equal([first], Homes(state));
+        Assert.Equal(1, state.Count);
 
         var actions = new ConcurrentQueue<NotifyCollectionChangedAction>();
         ((INotifyCollectionChanged)state.Jvms).CollectionChanged += (_, e) => actions.Enqueue(e.Action);
@@ -110,7 +117,7 @@ public class JvmObservableMonitorTests : IDisposable
         Assert.Contains(NotifyCollectionChangedAction.Add, actions);
 
         // Rewriting the release file keeps the home but changes its metadata.
-        TestJdk.Create(_temp.FullPath, "26.0.1", "jdk-21");
+        TestJdk.SetReleaseVersion(first, "26.0.1");
         monitor.RequestRefresh();
 
         await WaitForAsync(state, () => state.LastUpdate?.Changed.Count == 1);
@@ -124,14 +131,41 @@ public class JvmObservableMonitorTests : IDisposable
         await WaitForAsync(state, () => state.Count == 1 && state.LastUpdate?.Removed.Count == 1);
         Assert.Single(state.LastUpdate!.Removed);
         Assert.Contains(NotifyCollectionChangedAction.Remove, actions);
-        Assert.Equal(first, state.Jvms[0].Home.FullName);
+        Assert.Equal([first], Homes(state));
+    }
+
+    [Fact]
+    public async Task Start_KeepsTheCollectionInScanOrderWhenTheOrderChanges()
+    {
+        var first = TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21");
+        var second = TestJdk.Create(_temp.FullPath, "25.0.1", "jdk-25");
+        await using var monitor = CreateMonitor(new StubProvider("forward", [first, second]));
+        await using var state = JvmObservableMonitor.Start(monitor, synchronizationContext: null);
+        await WaitForAsync(state, () => state.Count == 2);
+        Assert.Equal([first, second], Homes(state));
+
+        var actions = new ConcurrentQueue<NotifyCollectionChangedAction>();
+        ((INotifyCollectionChanged)state.Jvms).CollectionChanged += (_, e) => actions.Enqueue(e.Action);
+
+        // The same installations reported in the other order move; they are not rebuilt.
+        monitor.UpdateFinder(new JdkFinder
+        {
+            Providers = [new StubProvider("b", [second]), new StubProvider("a", [first])],
+            ProbeRuntimeProperties = false,
+        });
+        await WaitForAsync(state, () => state.LastUpdate?.Snapshot[0].Home.FullName == second);
+
+        Assert.Equal([second, first], Homes(state));
+        Assert.Contains(NotifyCollectionChangedAction.Move, actions);
+        Assert.DoesNotContain(NotifyCollectionChangedAction.Add, actions);
+        Assert.DoesNotContain(NotifyCollectionChangedAction.Remove, actions);
     }
 
     [Fact]
     public async Task DisposeAsync_StopsTheLoopAndRaisesPropertyChanged()
     {
         var home = TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21");
-        var monitor = CreateMonitor([home]);
+        await using var monitor = CreateMonitor(new StubProvider("stub", [home]));
         var state = JvmObservableMonitor.Start(monitor, synchronizationContext: null);
         try
         {
@@ -157,10 +191,27 @@ public class JvmObservableMonitorTests : IDisposable
     }
 
     [Fact]
+    public async Task Start_StopsWhenTheMonitorIsDisposed()
+    {
+        var home = TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21");
+        await using var monitor = CreateMonitor(new StubProvider("stub", [home]));
+        await using var state = JvmObservableMonitor.Start(monitor, synchronizationContext: null);
+        await WaitForAsync(state, () => state.Count == 1);
+
+        // The adapter does not own the monitor, but its stream ends with it.
+        await monitor.DisposeAsync();
+
+        await WaitForAsync(state, () => !state.IsRunning);
+        Assert.Null(state.LastError);
+        Assert.True(state.Completion.IsCompletedSuccessfully);
+        Assert.Equal([home], Homes(state));
+    }
+
+    [Fact]
     public async Task Start_MarshalsNotificationsThroughTheSuppliedContext()
     {
         var home = TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21");
-        var monitor = CreateMonitor([home]);
+        await using var monitor = CreateMonitor(new StubProvider("stub", [home]));
         var context = new InlineSynchronizationContext();
 
         await using var state = JvmObservableMonitor.Start(monitor, context);
@@ -173,7 +224,7 @@ public class JvmObservableMonitorTests : IDisposable
     public async Task Start_AppliesUpdatesOnlyWhenTheCapturedContextPumps()
     {
         var home = TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21");
-        var monitor = CreateMonitor([home]);
+        await using var monitor = CreateMonitor(new StubProvider("stub", [home]));
         var context = new QueuedSynchronizationContext();
         var token = TestContext.Current.CancellationToken;
 
@@ -202,18 +253,35 @@ public class JvmObservableMonitorTests : IDisposable
     }
 
     [Fact]
-    public async Task Start_SurfacesMonitorFailuresThroughLastError()
+    public async Task Start_SurfacesScanFailuresAndRecovers()
     {
-        var monitor = new JvmMonitor(
-            new JdkFinder { Providers = [new ThrowingProvider()], ProbeRuntimeProperties = false },
-            new JvmMonitorOptions { PollInterval = TimeSpan.Zero, WatchHomes = false, SettleInterval = TimeSpan.Zero });
-
+        var home = TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21");
+        await using var monitor = CreateMonitor(new FlakyProvider([home]));
         await using var state = JvmObservableMonitor.Start(monitor, synchronizationContext: null);
-        await WaitForAsync(state, () => !state.IsRunning);
-        await state.Completion;
 
+        // A failed scan does not stop the adapter; the collection keeps its last good state.
+        await WaitForAsync(state, () => state.LastError is not null);
         Assert.Contains("boom", state.LastError);
+        Assert.True(state.IsRunning);
         Assert.Empty(state.Jvms);
+
+        monitor.RequestRefresh();
+
+        await WaitForAsync(state, () => state.Count == 1);
+        Assert.Null(state.LastError);
+        Assert.True(state.IsRunning);
+        Assert.Equal([home], Homes(state));
+    }
+
+    [Fact]
+    public async Task Start_WithADisposedMonitor_ReportsTheErrorAndStops()
+    {
+        var monitor = CreateMonitor(new StubProvider("stub", []));
+        await monitor.DisposeAsync();
+        await using var state = JvmObservableMonitor.Start(monitor, synchronizationContext: null);
+
+        await WaitForAsync(state, () => !state.IsRunning);
+        Assert.NotNull(state.LastError);
         Assert.True(state.Completion.IsCompletedSuccessfully);
     }
 

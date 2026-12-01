@@ -8,8 +8,13 @@ JdkFind.JvmChange.JvmChange() -> void
 JdkFind.JvmChange.Previous.get -> JdkFind.Jvm!
 JdkFind.JvmChange.Previous.init -> void
 JdkFind.JvmMonitor
+JdkFind.JvmMonitor.Current.get -> System.Collections.Generic.IReadOnlyList<JdkFind.Jvm!>!
+JdkFind.JvmMonitor.DisposeAsync() -> System.Threading.Tasks.ValueTask
 JdkFind.JvmMonitor.JvmMonitor(JdkFind.JdkFinder! finder, JdkFind.JvmMonitorOptions? options = null) -> void
+JdkFind.JvmMonitor.LastError.get -> System.Exception?
 JdkFind.JvmMonitor.RequestRefresh() -> void
+JdkFind.JvmMonitor.ScanFailed -> System.EventHandler<JdkFind.JvmScanFailedEventArgs!>?
+JdkFind.JvmMonitor.StartAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 JdkFind.JvmMonitor.UpdateFinder(JdkFind.JdkFinder! finder) -> void
 JdkFind.JvmMonitor.WatchAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<JdkFind.JvmUpdate!>!
 JdkFind.JvmMonitorOptions
@@ -20,8 +25,8 @@ JdkFind.JvmMonitorOptions.PollInterval.get -> System.TimeSpan
 JdkFind.JvmMonitorOptions.PollInterval.init -> void
 JdkFind.JvmMonitorOptions.SettleInterval.get -> System.TimeSpan
 JdkFind.JvmMonitorOptions.SettleInterval.init -> void
-JdkFind.JvmMonitorOptions.WatchHomes.get -> bool
-JdkFind.JvmMonitorOptions.WatchHomes.init -> void
+JdkFind.JvmMonitorOptions.WatchFileSystem.get -> bool
+JdkFind.JvmMonitorOptions.WatchFileSystem.init -> void
 JdkFind.JvmObservableMonitor
 JdkFind.JvmObservableMonitor.Completion.get -> System.Threading.Tasks.Task!
 JdkFind.JvmObservableMonitor.Count.get -> int
@@ -32,6 +37,9 @@ JdkFind.JvmObservableMonitor.LastError.get -> string?
 JdkFind.JvmObservableMonitor.LastUpdate.get -> JdkFind.JvmUpdate?
 JdkFind.JvmObservableMonitor.LastUpdated.get -> System.DateTimeOffset?
 JdkFind.JvmObservableMonitor.PropertyChanged -> System.ComponentModel.PropertyChangedEventHandler?
+JdkFind.JvmScanFailedEventArgs
+JdkFind.JvmScanFailedEventArgs.Exception.get -> System.Exception!
+JdkFind.JvmScanFailedEventArgs.JvmScanFailedEventArgs(System.Exception! exception) -> void
 JdkFind.JvmUpdate
 JdkFind.JvmUpdate.<Clone>$() -> JdkFind.JvmUpdate!
 JdkFind.JvmUpdate.Added.get -> System.Collections.Generic.IReadOnlyList<JdkFind.Jvm!>!

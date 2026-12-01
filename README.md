@@ -119,20 +119,21 @@ IReadOnlyList<JavaExecutable> executables = await executableFinder.LocateExecuta
 
 ## Watching for changes
 
-`JvmMonitor` turns discovery into a long-running stream. The first item is the
-initial snapshot; later items carry the complete snapshot plus what was added,
-removed or changed since the previous update. Scans run on the configured poll
-interval and on demand; by default each located home is watched recursively, and
-a burst of file-system events is debounced until it stays quiet for
-`SettleInterval` before the scan starts — probing a home while an upgrade is
-still writing it can run a half-replaced `java`.
+`JvmMonitor` is a long-running view of the machine's JVMs, shared by any number
+of subscribers. It scans once on start and rescans on the poll interval, when a
+watched directory reports a change, on `RequestRefresh()` and when the finder is
+replaced. Every `WatchAsync` stream receives the current state first and then one
+update per scan: the complete snapshot plus what was added, removed or changed
+since the previous update *that stream* received. A subscriber that falls behind
+gets fewer, later updates rather than a growing queue.
 
 ```csharp
-var monitor = new JvmMonitor(
-    JdkFinder.Default with { ProbeRuntimeProperties = false },
+await using var monitor = new JvmMonitor(
+    JdkFinder.Default,
     new JvmMonitorOptions { PollInterval = TimeSpan.FromSeconds(30) });
 
-// Elsewhere, when the caller's configuration changes or a scan is due:
+// A finder reads JAVA_HOME and PATH when its providers are built; a caller that
+// owns the environment knows when it changed and hands over a fresh one:
 monitor.UpdateFinder(reconfiguredFinder);
 monitor.RequestRefresh();
 
@@ -144,29 +145,50 @@ await foreach (var update in monitor.WatchAsync(cancellationToken))
 }
 ```
 
-The monitor owns the previous snapshot, the polling loop and the optional home
-watchers; discovery itself stays stateless and can still be called directly.
+Disposing the monitor ends every stream gracefully; `monitor.Current` keeps the
+last snapshot. A scan that throws — a custom `IJvmProvider` misbehaving — is
+reported through `ScanFailed` and `LastError` and does not end monitoring.
+
+Three things keep a scan cheap and its results stable:
+
+- **Only what changed is probed.** A scan walks the directories and reads the
+  release files; the runtime probe (one `java` process per installation) runs
+  only for installations that appeared, changed or failed to probe last time.
+  Unchanged installations keep the same `Jvm` instance across updates, so
+  reference equality tells "unchanged" without comparing metadata.
+- **The right directories are watched.** For each installation the monitor
+  watches, without recursion, the directory installations are placed in (the
+  parent of the installation root — bundle and keg suffixes stripped, so
+  siblings land there) and the home's own top level, where the release file
+  lives. Installs, removals, version switches and release-file rewrites are
+  noticed without waiting for the poll, at one watch per directory regardless
+  of installation size. Polling remains the correctness baseline.
+- **Scans wait for the file system to settle.** A package manager writes an
+  installation in bursts; the monitor waits until events have been quiet for
+  `SettleInterval` before scanning, restarting the window on every event, so a
+  burst produces one scan and the probe never meets a half-written home.
 
 ### Data binding
 
-`JvmObservableMonitor` wraps a monitor in the
-`INotifyPropertyChanged`/`ObservableCollection` model used by XAML, WinForms and
-MAUI. `Jvms` is a read-only observable collection; `Count`, `IsRunning`,
-`LastUpdate`, `LastUpdated` and `LastError` raise property changes. A changed
-installation is replaced in place (`CollectionChanged` with `Replace`), so item
-templates refresh without making `Jvm` mutable.
+`JvmObservableMonitor` is one subscriber that maintains the current
+installations in the `INotifyPropertyChanged`/`ObservableCollection` model used
+by XAML, WinForms and MAUI. `Jvms` is a read-only observable collection kept in
+scan order through `Add`, `Remove`, `Replace` and `Move` actions, so item
+templates refresh without making `Jvm` mutable and a selected item stays in
+place; `Count`, `IsRunning`, `LastUpdate`, `LastUpdated` and `LastError` raise
+property changes. A failed scan surfaces through `LastError` while the
+collection keeps its last good state.
 
 ```csharp
 var state = JvmObservableMonitor.Start(monitor); // captures the UI SynchronizationContext
 
 // Bind an items control to state.Jvms and labels to the properties above.
-await state.DisposeAsync();
+await state.DisposeAsync(); // the adapter does not own the monitor
 ```
 
 `Start` captures `SynchronizationContext.Current`; call it on the UI thread (or
 pass the UI context explicitly) so notifications arrive on the thread bindings
-expect. With no context at all, updates are applied on the monitoring loop's
-thread.
+expect. With no context at all, updates are applied on the monitoring thread.
 
 ## Discovery sources
 

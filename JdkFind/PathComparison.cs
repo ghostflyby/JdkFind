@@ -3,10 +3,13 @@ namespace JdkFind;
 /// <summary>Lexical path equality for local directories and files; case-insensitive on Windows/macOS, symlinks are not resolved.</summary>
 internal static class PathComparison
 {
-    internal static readonly StringComparer Comparer =
+    /// <summary>The comparison behind <see cref="Comparer" />, for span-based checks.</summary>
+    internal static readonly StringComparison Comparison =
         OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+    internal static readonly StringComparer Comparer = StringComparer.FromComparison(Comparison);
 
     internal static bool DirectoryEquals(DirectoryInfo? left, DirectoryInfo? right) =>
         ReferenceEquals(left, right) ||
