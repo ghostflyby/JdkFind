@@ -194,17 +194,26 @@ public class JvmObservableMonitorTests : IDisposable
     public async Task Start_StopsWhenTheMonitorIsDisposed()
     {
         var home = TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21");
-        await using var monitor = CreateMonitor(new StubProvider("stub", [home]));
-        await using var state = JvmObservableMonitor.Start(monitor, synchronizationContext: null);
-        await WaitForAsync(state, () => state.Count == 1);
 
-        // The adapter does not own the monitor, but its stream ends with it.
-        await monitor.DisposeAsync();
+        // Disposing the monitor is the subject of this test, so a using must not own it.
+        var monitor = CreateMonitor(new StubProvider("stub", [home]));
+        try
+        {
+            await using var state = JvmObservableMonitor.Start(monitor, synchronizationContext: null);
+            await WaitForAsync(state, () => state.Count == 1);
 
-        await WaitForAsync(state, () => !state.IsRunning);
-        Assert.Null(state.LastError);
-        Assert.True(state.Completion.IsCompletedSuccessfully);
-        Assert.Equal([home], Homes(state));
+            // The adapter does not own the monitor, but its stream ends with it.
+            await monitor.DisposeAsync();
+
+            await WaitForAsync(state, () => !state.IsRunning);
+            Assert.Null(state.LastError);
+            Assert.True(state.Completion.IsCompletedSuccessfully);
+            Assert.Equal([home], Homes(state));
+        }
+        finally
+        {
+            await monitor.DisposeAsync();
+        }
     }
 
     [Fact]

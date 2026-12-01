@@ -40,7 +40,7 @@ public class JvmMonitorTests : IDisposable
 
         public string Name => "signalling";
 
-        internal List<string> Homes { get; set; } = [];
+        internal List<string> Candidates { get; set; } = [];
 
         internal int Scans => Volatile.Read(ref _scansStarted);
 
@@ -48,7 +48,7 @@ public class JvmMonitorTests : IDisposable
         {
             Interlocked.Increment(ref _scansStarted);
             _scans.Writer.TryWrite(0);
-            return Homes;
+            return Candidates;
         }
 
         /// <summary>Completes once a scan that has not been observed yet started.</summary>
@@ -229,7 +229,7 @@ public class JvmMonitorTests : IDisposable
     {
         var first = TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21");
         var homes = new List<string> { first };
-        var provider = new SignallingProvider { Homes = homes };
+        var provider = new SignallingProvider { Candidates = homes };
         var gate = new DelayGate();
         var monitor = CreateGatedMonitor(provider, gate, new WatcherFactory());
         await monitor.StartAsync(Token);
