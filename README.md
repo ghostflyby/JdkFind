@@ -22,7 +22,7 @@ $ jdkfind list                                   # human-readable table (stderr)
 $ jdkfind list --json                            # all installations as JSON (stdout)
 $ jdkfind list --distribution corretto           # filter by foojay distribution name
 $ jdkfind list --arch x64                        # filter by architecture substring
-$ jdkfind completions bash                       # print a completion script (bash, zsh, fish, powershell)
+$ jdkfind completions bash                       # print a completion script (bash, zsh, fish, powershell, nushell)
 ```
 
 `--arch` matches case-insensitively, with aliases grouped (`x86_64`/`amd64`/`x64`, `aarch64`/`arm64`). Each installation's java is
@@ -31,19 +31,28 @@ run once to enrich metadata; failures fall back silently to the release file.
 ## Shell completions
 
 `jdkfind completions <shell>` prints a completion script for `bash`, `zsh`,
-`fish` or `powershell`. It completes subcommands, option values, installed
-versions, and (after `--`) the child command itself; dynamic values come from
-a `jdkfind list --json --no-probe` scan, so no runtime is probed.
+`fish`, `powershell` or `nushell`. The scripts are generated from the command
+tree; the values that depend on the machine — installed version prefixes,
+vendor, distribution and architecture names, and the bin tools of the current
+selection — are computed in the process and served back through
+System.CommandLine's `[suggest]` directive, so completing never executes a JVM
+and no separate completion tool has to be installed.
 
 - **bash** — `jdkfind completions bash > ~/.local/share/bash-completion/completions/jdkfind`
 - **zsh** — `jdkfind completions zsh > ~/.zfunc/_jdkfind`, or
   `eval "$(jdkfind completions zsh)"` after `compinit`
 - **fish** — `jdkfind completions fish > ~/.config/fish/completions/jdkfind.fish`
 - **PowerShell** — `Invoke-Expression (jdkfind completions powershell)` in `$PROFILE`
+- **nushell** — `jdkfind completions nushell > ~/.config/nushell/jdkfind.nu`, then
+  `source ~/.config/nushell/jdkfind.nu` from the nushell config
 
-The scripts are embedded from
-[`JdkFind.Cli/completions`](JdkFind.Cli/completions); a packaging build can
-exclude shells with the `JdkFindCompletionsExclude` MSBuild property.
+After the run-mode separator (`jdkfind 21 -- `) the candidates are the
+executable names on `PATH`; the child command's own arguments are its business,
+so they are not completed.
+
+A packaging build can exclude shells with the `JdkFindCompletionsExclude`
+MSBuild property (canonical names, semicolon-separated); the command then
+reports the shell as unavailable in that build.
 
 ## Shell integration
 
