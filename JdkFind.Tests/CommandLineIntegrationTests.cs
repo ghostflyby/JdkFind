@@ -448,7 +448,8 @@ public class CommandLineIntegrationTests : IDisposable
         Assert.Equal(0, exitCode);
         var suggestions = stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         Assert.Contains("21.0.5", suggestions);
-        Assert.Contains(JavaHomeLayout.JavaExecutableName, suggestions);
+        // Tools are offered by the name the user types, without the .exe suffix.
+        Assert.Contains(Path.GetFileNameWithoutExtension(JavaHomeLayout.JavaExecutableName), suggestions);
     }
 
     [Fact]
