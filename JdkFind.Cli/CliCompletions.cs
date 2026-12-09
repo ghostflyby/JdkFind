@@ -43,7 +43,7 @@ internal static class CliCompletions
             version.CompletionSources.Add(_ => VersionPrefixes(scan.Value));
         }
 
-        AttachValues(tree.Vendor, scan, jvm => [jvm.Vendor.ToString(), jvm.VendorRaw ?? string.Empty]);
+        AttachValues(tree.Vendor, scan, jvm => [jvm.Vendor.ToString()]);
         AttachValues(tree.Distribution, scan, jvm => [jvm.Distribution.ToString()]);
         AttachValues(tree.Architecture, scan, jvm => [jvm.Executable.Architecture ?? string.Empty]);
         AttachValues(tree.Release, scan, jvm => [jvm.LanguageVersion?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty]);
@@ -66,8 +66,10 @@ internal static class CliCompletions
         tree.Operands.IsDynamic = true;
         tree.Operands.CompletionSources.Add(context =>
         {
+            // Run mode: the command word is one of the selection's own bin
+            // tools, which is what '--' runs with JAVA_HOME/bin prepended.
             if (IsRunMode(context.ParseResult))
-                return CommandsOnPath(context.WordToComplete);
+                return BinTools(context.ParseResult, tree, scan.Value);
 
             return context.WordToComplete is { Length: > 0 } word && char.IsAsciiDigit(word[0])
                 ? VersionPrefixes(scan.Value)
@@ -91,9 +93,13 @@ internal static class CliCompletions
         Option<string> option, Lazy<IReadOnlyList<Jvm>> scan, Func<Jvm, IEnumerable<string>> values)
     {
         option.IsDynamic = true;
+        // Completion words are whitespace-separated in every shell the scripts
+        // target, so a value with a space in it cannot be offered as one
+        // candidate; the raw IMPLEMENTOR string ('Azul Systems, Inc.') is still
+        // matched by --vendor when the user types it.
         option.CompletionSources.Add(_ => scan.Value
             .SelectMany(values)
-            .Where(value => value.Length > 0)
+            .Where(value => value.Length > 0 && !value.Any(char.IsWhiteSpace))
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal));
     }
@@ -169,58 +175,6 @@ internal static class CliCompletions
     private static bool IsToolName(string name) =>
         OperatingSystem.IsWindows()
             ? name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-            : !name.Contains('.');
-
-    /// <summary>
-    ///     The command word of run mode: executable names found on PATH. The
-    ///     child command's own argument line is its business, so nothing is
-    ///     offered past the first word.
-    /// </summary>
-    /// <param name="word">The prefix already typed; candidates must start with it.</param>
-    /// <param name="searchPath">The PATH-like value to scan; defaults to the process PATH.</param>
-    internal static IEnumerable<string> CommandsOnPath(string word, string? searchPath = null)
-    {
-        var directories = (searchPath ?? Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
-            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
-        var commands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var directory in directories)
-        {
-            if (!Directory.Exists(directory))
-                continue;
-
-            try
-            {
-                foreach (var file in Directory.EnumerateFiles(directory))
-                {
-                    var name = Path.GetFileName(file);
-                    if (!IsCommandName(name))
-                        continue;
-
-                    var command = OperatingSystem.IsWindows()
-                        ? Path.GetFileNameWithoutExtension(name)
-                        : name;
-
-                    if (command.StartsWith(word, StringComparison.Ordinal))
-                        commands.Add(command);
-                }
-            }
-            catch (IOException)
-            {
-                // A directory that cannot be read simply contributes nothing.
-            }
-            catch (UnauthorizedAccessException) { }
-        }
-
-        return commands.Order(StringComparer.Ordinal);
-    }
-
-    private static bool IsCommandName(string name) =>
-        OperatingSystem.IsWindows()
-            ? name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-              name.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) ||
-              name.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) ||
-              name.EndsWith(".com", StringComparison.OrdinalIgnoreCase)
             : !name.Contains('.');
 
     /// <summary>

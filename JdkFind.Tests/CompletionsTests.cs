@@ -56,6 +56,7 @@ public class CompletionsTests
         // the command users type, so they carry the tool's name.
         var script = Completions.Generate(Root(), shell);
 
+        Assert.NotNull(script);
         Assert.Contains(marker, script);
     }
 
@@ -87,6 +88,44 @@ public class CompletionsTests
         Assert.True(declaration < use, "original_args is assigned after its first use");
     }
 
+    [Theory]
+    [InlineData("bash", "complete -F _jdkfind jdkfind", "complete -F _jdkfind_run_mode jdkfind")]
+    [InlineData("zsh", "#compdef jdkfind", "compdef _jdkfind_run_mode jdkfind")]
+    [InlineData("fish", "complete -c jdkfind -f -a '(_jdkfind)'", "complete -c jdkfind -f -a '(__jdkfind_run_mode)'")]
+    public void Generate_WrapsRunModeAroundTheGeneratedEntryPoint(
+        string shell, string generated, string dispatcher)
+    {
+        // Run mode is the one position the framework cannot express: the words
+        // after '--' belong to another command, so a dispatcher is registered
+        // after the generated one (last registration wins).
+        var script = Completions.Generate(Root(), shell)!;
+
+        Assert.Contains(generated, script);
+        Assert.Contains(dispatcher, script);
+        Assert.True(
+            script.LastIndexOf(dispatcher, StringComparison.Ordinal) >
+            script.IndexOf(generated, StringComparison.Ordinal),
+            "the run-mode dispatcher must be registered after the generated completer");
+    }
+
+    [Fact]
+    public void Generate_PowerShell_KeepsTheGeneratedCompleterCallable()
+    {
+        // PowerShell replaces a native completer rather than chaining it, so the
+        // generated block is moved into a variable and the dispatcher forwards to
+        // it for every position that is not run mode.
+        var script = Completions.Generate(Root(), "powershell")!;
+
+        var block = script.IndexOf("$jdkfindGenerated = {", StringComparison.Ordinal);
+        var registration = script.IndexOf(
+            "Register-ArgumentCompleter -Native -CommandName 'jdkfind'", StringComparison.Ordinal);
+
+        Assert.True(block >= 0, "the generated completer is not kept");
+        Assert.True(registration > block, "the dispatcher is not registered after the generated completer");
+        Assert.Contains("& $jdkfindGenerated $wordToComplete $commandAst $cursorPosition", script);
+        Assert.Contains("TabExpansion2 -inputScript $tail", script);
+    }
+
     [Fact]
     public void KnownShells_KeepTheRegistryOrder()
     {
@@ -95,37 +134,6 @@ public class CompletionsTests
         Assert.Equal(
             ["bash", "zsh", "fish", "powershell", "nushell"],
             Completions.KnownShells());
-    }
-
-    [Fact]
-    public void CommandsOnPath_FindsExecutablesOnUnix()
-    {
-        if (OperatingSystem.IsWindows())
-            return;
-
-        using var directory = new TempDirectory();
-        File.WriteAllText(Path.Combine(directory.FullPath, "alpha"), string.Empty);
-        File.WriteAllText(Path.Combine(directory.FullPath, "beta"), string.Empty);
-        File.WriteAllText(Path.Combine(directory.FullPath, "gamma.txt"), string.Empty);
-
-        var candidates = CliCompletions.CommandsOnPath("a", directory.FullPath).ToList();
-
-        Assert.Equal(["alpha"], candidates);
-    }
-
-    [Fact]
-    public void CommandsOnPath_FindsExecutableImagesOnWindows()
-    {
-        if (!OperatingSystem.IsWindows())
-            return;
-
-        using var directory = new TempDirectory();
-        File.WriteAllText(Path.Combine(directory.FullPath, "alpha.exe"), string.Empty);
-        File.WriteAllText(Path.Combine(directory.FullPath, "gamma.dll"), string.Empty);
-
-        var candidates = CliCompletions.CommandsOnPath("a", directory.FullPath).ToList();
-
-        Assert.Equal(["alpha"], candidates);
     }
 
     [Theory]

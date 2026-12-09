@@ -46,9 +46,11 @@ and no separate completion tool has to be installed.
 - **nushell** — `jdkfind completions nushell > ~/.config/nushell/jdkfind.nu`, then
   `source ~/.config/nushell/jdkfind.nu` from the nushell config
 
-After the run-mode separator (`jdkfind 21 -- `) the candidates are the
-executable names on `PATH`; the child command's own arguments are its business,
-so they are not completed.
+After the run-mode separator (`jdkfind 21 -- `) the command word completes from
+that installation's `bin/`, and everything after it is handed to the command's
+own completion — `jdkfind 21 -- git ch<TAB>` completes git's subcommands in
+bash, zsh, fish and PowerShell. A command without a completer falls back to file
+names.
 
 A packaging build can exclude shells with the `JdkFindCompletionsExclude`
 MSBuild property (canonical names, semicolon-separated); the command then

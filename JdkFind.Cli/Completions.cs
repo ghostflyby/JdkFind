@@ -86,7 +86,10 @@ internal static class Completions
         else if (entry.Provider == ShellNames.Zsh)
             script = RepairZshSuggestState(script);
 
-        return Rename(script, root.Name);
+        // Run mode is the one position the framework cannot express: the words
+        // after '--' belong to another command, so each shell gets a dispatcher
+        // wrapped around the generated entry point.
+        return CompletionRunMode.Wrap(entry.Provider, Rename(script, root.Name));
     }
 
     /// <summary>

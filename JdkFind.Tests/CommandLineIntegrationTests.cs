@@ -417,6 +417,19 @@ public class CommandLineIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void Suggestion_Directive_RunModeOffersTheSelectionBinTools()
+    {
+        var jdk = TestJdk.Create(_temp.FullPath, "21.0.5", "jdks", "jdk");
+
+        // The command word after '--' runs with JAVA_HOME/bin prepended, so the
+        // candidates are that installation's own tools.
+        var (exitCode, stdout, _) = RunCli(["[suggest:11]", "jdkfind -- "], StubFinder(jdk));
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(Path.GetFileNameWithoutExtension(JavaHomeLayout.JavaExecutableName), stdout);
+    }
+
+    [Fact]
     public void CompletionsCommand_UnknownShell_IsAUsageError()
     {
         var (exitCode, stdout, stderr) = RunCli(["completions", "tcsh"], StubFinder());
