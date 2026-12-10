@@ -77,8 +77,9 @@ internal static class Completions
 
         // The providers mix their own LF-terminated output with string constants
         // compiled from CRLF sources, and the stray carriage returns break zsh
-        // outright (a 'fi' line with a trailing CR is a parse error) and corrupt
-        // the trailing 'complete' line in bash. Normalize before anything else.
+        // outright (a 'fi' line with a trailing CR is a parse error) and make bash
+        // run empty commands. Normalize before anything else.
+        // dotnet/command-line-api#2911
         script = script.ReplaceLineEndings("\n");
 
         if (entry.Provider == ShellNames.Bash)
@@ -100,6 +101,7 @@ internal static class Completions
     ///     nothing. Restore the missing <c>$</c>. The pattern cannot match the
     ///     positional branch, which is already spelled <c>$(...)</c>, and a
     ///     provider that fixes this upstream simply stops matching.
+    ///     dotnet/command-line-api#2909
     /// </summary>
     private static string RepairBashDynamicOptions(string script) =>
         script.Replace(BrokenBashSubshell, FixedBashSubshell, StringComparison.Ordinal);
@@ -113,6 +115,7 @@ internal static class Completions
     ///     <c>case $state in</c> that consumes it; move it there. A provider that
     ///     already orders these correctly leaves the declaration ahead of the
     ///     dispatch and is left untouched.
+    ///     dotnet/command-line-api#2910
     /// </summary>
     private static string RepairZshSuggestState(string script)
     {
