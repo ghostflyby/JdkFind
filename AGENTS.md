@@ -67,6 +67,26 @@ legacy VSTest mode on the .NET 10 SDK refuses the xunit.v3 project.
   registry I/O measured in milliseconds, and the BCL has no async
   directory-enumeration API to make it real. A future genuinely-async provider
   should add a parallel async interface instead of converting this contract.
+- Monitoring is a hot shared service, never a per-enumeration loop: `JvmMonitor`
+  owns one scan loop, started lazily by `WatchAsync`/`StartAsync` and stopped by
+  `DisposeAsync`, which ends every stream gracefully. Each subscriber is a
+  capacity-1 channel that keeps only the newest snapshot and diffs it against
+  the update that subscriber last received (`JvmDiff`, keyed by canonical home).
+  Loop state lives on the monitor; keep it out of the enumerator.
+- A scan is a directory walk with probing off; `JvmProbeCache` runs the runtime
+  probe only for installations whose release-derived metadata changed or whose
+  previous probe failed, and returns the cached instance otherwise so unchanged
+  installations are reference-equal across updates. Never probe every scan.
+- Watch directories derive from the snapshot (`JavaHomeLayout.GetWatchDirectories`:
+  the installation's parent directory and the home's top level, non-recursive)
+  behind the internal `IDirectoryWatcher`, so installs and removals are noticed
+  without recursive watchers; polling stays the correctness baseline. Only
+  watcher events count as settle activity — poll ticks and `RequestRefresh`
+  pass through the window without restarting it — and requests arriving during a
+  window are consumed by the scan that follows it.
+- A scan failure never ends monitoring: it is recorded on `LastError`, raised
+  through `ScanFailed` (handler exceptions are swallowed) and retried on the
+  next trigger.
 - Namespaces: the root carries the facade and core abstractions; built-in
   providers live in `JdkFind.Providers`; JSON converter plumbing lives in
   `JdkFind.Json`. No `.Models`/`.Helpers`-style namespaces; helpers are
@@ -98,6 +118,12 @@ actually has.
   scanning provider has a constructor accepting an explicit root.
 - Symlink and permission tests skip Windows (link creation needs privileges)
   and skip when running as root (chmod has no effect).
+- Monitor tests are event-driven: settle windows go through a gate, file-system
+  changes through the fake `IDirectoryWatcher`, and providers signal scan
+  starts; only the file-system integration test depends on real events. A
+  request issued during a settle window is consumed by the scan that follows —
+  sequence on the provider's scan signal, not on a request, when a scan must be
+  known to have published.
 
 ## Conventions
 

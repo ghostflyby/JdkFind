@@ -75,6 +75,37 @@ public class JavaHomeLayoutTests : IDisposable
     }
 
     [Fact]
+    public void GetInstallationRoot_StripsTheBundleAndKegSuffixes()
+    {
+        // Siblings of an installation land in the parent of its root, so the root
+        // must be the thing that was installed, not the home nested inside it.
+        Assert.Equal(
+            Path.Combine(_temp.FullPath, "jdk-21"),
+            JavaHomeLayout.GetInstallationRoot(TestJdk.Create(_temp.FullPath, "21.0.5", "jdk-21")));
+        Assert.Equal(
+            Path.Combine(_temp.FullPath, "bundle.jdk"),
+            JavaHomeLayout.GetInstallationRoot(TestJdk.Create(_temp.FullPath, "21.0.5", "bundle.jdk", "Contents", "Home")));
+        Assert.Equal(
+            Path.Combine(_temp.FullPath, "keg"),
+            JavaHomeLayout.GetInstallationRoot(
+                TestJdk.Create(_temp.FullPath, "21.0.5", "keg", "libexec", "openjdk.jdk", "Contents", "Home")));
+        Assert.Equal(
+            Path.Combine(_temp.FullPath, "keg"),
+            JavaHomeLayout.GetInstallationRoot(TestJdk.Create(_temp.FullPath, "21.0.5", "keg", "libexec")));
+    }
+
+    [Fact]
+    public void GetWatchDirectories_WatchesTheInstallationDirectoryAndTheHomeTopLevel()
+    {
+        var home = TestJdk.Create(_temp.FullPath, "21.0.5", "jdks", "jdk-21");
+        Assert.Equal([Path.Combine(_temp.FullPath, "jdks"), home], JavaHomeLayout.GetWatchDirectories(home));
+
+        // A bundle's home sits two levels down; its siblings land next to the bundle.
+        var bundleHome = TestJdk.Create(_temp.FullPath, "21.0.5", "bundle.jdk", "Contents", "Home");
+        Assert.Equal([_temp.FullPath, bundleHome], JavaHomeLayout.GetWatchDirectories(bundleHome));
+    }
+
+    [Fact]
     public void Probe_RejectsIncompleteHomes()
     {
         var root = _temp.FullPath;
