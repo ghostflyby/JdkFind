@@ -105,6 +105,58 @@ public class JvmIdentityFallbackTests : IDisposable
     }
 
     [Fact]
+    public void Locate_EmptyReleaseIdentityFallsBackToProbe()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        var home = CreateHome(
+            "empty-identity",
+            """
+            JAVA_VERSION=""
+            IMPLEMENTOR=""
+            IMPLEMENTOR_VERSION=""
+            """,
+            """
+            java.version = 25.0.4-internal
+            java.vendor = Eclipse Adoptium
+            java.vendor.version = Temurin-25.0.4+1
+            """);
+        var finder = new JdkFinder { Providers = [new StubJvmProvider("stub", home)] };
+
+        var jvm = Assert.Single(finder.Locate());
+
+        Assert.Equal("25.0.4-internal", jvm.Version.Original);
+        Assert.Equal(25, jvm.LanguageVersion);
+        Assert.Equal("Eclipse Adoptium", jvm.VendorRaw);
+        Assert.Equal(JvmVendor.Adoptium, jvm.Vendor);
+        Assert.Equal(JvmDistribution.Temurin, jvm.Distribution);
+    }
+
+    [Fact]
+    public void Locate_WhitespaceOnlyReleaseVersion_IsTreatedAsPresentText()
+    {
+        if (OperatingSystem.IsWindows())
+            return;
+
+        // The fallback keeps a present-but-unparseable JAVA_VERSION verbatim:
+        // only a missing or empty value yields to the probe. A whitespace-only
+        // value is still present text, so it stays as the raw version and the
+        // table renders it blank.
+        var home = CreateHome(
+            "whitespace-version",
+            "JAVA_VERSION=\"   \"",
+            "java.version = 25.0.4-internal");
+        var finder = new JdkFinder { Providers = [new StubJvmProvider("stub", home)] };
+
+        var jvm = Assert.Single(finder.Locate());
+
+        Assert.Equal("   ", jvm.Version.Original);
+        Assert.Null(jvm.LanguageVersion);
+        Assert.Equal("25.0.4-internal", jvm.Executable.Version.Original);
+    }
+
+    [Fact]
     public void FromExecutable_InstallationFillsMissingReleaseVersion()
     {
         if (OperatingSystem.IsWindows())

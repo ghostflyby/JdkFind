@@ -20,8 +20,9 @@ public sealed record JdkFinder
 
     /// <summary>
     ///     Execute each candidate's own java executable, probing its runtime
-    ///     properties (runtime/VM name and version, vendor, architecture, OS
-    ///     name) onto the installation's <see cref="Jvm.Executable" />. Adds a
+    ///     properties (runtime/VM name and version, vendor and vendor version,
+    ///     architecture, OS name) onto the installation's
+    ///     <see cref="Jvm.Executable" />. Adds a
     ///     few hundred milliseconds per installation; failures degrade silently —
     ///     the release-file metadata stands and <see cref="Jvm.Executable" />
     ///     carries the release-derived identity plus

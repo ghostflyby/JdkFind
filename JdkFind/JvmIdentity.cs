@@ -151,8 +151,9 @@ internal static partial class JvmIdentity
     }
 
     /// <summary>
-    ///     Maps the installation onto its foojay-style distribution. The release
-    ///     file's IMPLEMENTOR_VERSION is the sharpest hint and wins over the raw
+    ///     Maps the installation onto its foojay-style distribution. The
+    ///     IMPLEMENTOR_VERSION string (release file, falling back to the probed
+    ///     java.vendor.version) is the sharpest hint and wins over the raw
     ///     vendor string. The GRAALVM_VERSION release key sits between the two:
     ///     real Oracle GraalVM files carry IMPLEMENTOR="Oracle Corporation" with
     ///     no branded IMPLEMENTOR_VERSION, so the key must outrank the plain

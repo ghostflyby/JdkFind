@@ -5,9 +5,10 @@ namespace JdkFind;
 
 /// <summary>
 ///     A located JVM installation: a java home directory and what its release
-///     file says about it. Running a java program needs only the binary —
-///     <see cref="Executable" /> — while the installation owns the layout
-///     questions (the compiler, other executables via <see cref="Resolve" />).
+///     file and probed binary say about it. Running a java program needs only
+///     the binary — <see cref="Executable" /> — while the installation owns the
+///     layout questions (the compiler, other executables via
+///     <see cref="Resolve" />).
 /// </summary>
 public sealed record Jvm
 {

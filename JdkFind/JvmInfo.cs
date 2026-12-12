@@ -25,8 +25,9 @@ public sealed record JvmInfo
     /// <summary>True when <see cref="Version" /> is a pre-release build.</summary>
     public bool Prerelease => Version.IsPreRelease;
 
-    /// <summary>The normalized vendor from the raw vendor string (release file,
-    /// falling back to the probe).</summary>
+    /// <summary>The normalized vendor from the JVM's raw vendor string (release
+    /// file first, then probe). May differ from <see cref="VendorRaw" />, which
+    /// reports the binary's own value.</summary>
     public JvmVendor Vendor { get; init; }
 
     /// <summary>The distribution per the foojay names.</summary>
