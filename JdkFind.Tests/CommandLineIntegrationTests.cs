@@ -103,6 +103,27 @@ public class CommandLineIntegrationTests : IDisposable
     }
 
     [Fact]
+    public void ListCommand_ShowsTheProbedVersionWhenReleaseOmitsIt()
+    {
+        if (OperatingSystem.IsWindows())
+            return; // The fake java executable is a POSIX shell script.
+
+        var home = Path.Combine(_temp.FullPath, "jdks", "probe-only");
+        Directory.CreateDirectory(Path.Combine(home, "bin"));
+        var java = Path.Combine(home, "bin", JavaHomeLayout.JavaExecutableName);
+        File.WriteAllText(java, "#!/bin/sh\necho '    java.version = 25.0.4-internal' >&2\n");
+        File.SetUnixFileMode(java, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.WriteAllText(Path.Combine(home, "release"), "OS_ARCH=\"amd64\"\n");
+
+        var finder = new JdkFinder { Providers = [new StubJvmProvider("stub", home)] };
+        var (exitCode, stdout, stderr) = RunCli(["list"], finder);
+
+        Assert.Equal(0, exitCode);
+        Assert.Equal(string.Empty, stdout);
+        Assert.Contains("25.0.4-internal", stderr);
+    }
+
+    [Fact]
     public void JsonCommand_WritesSingleObjectToStdout()
     {
         var jdk = TestJdk.Create(_temp.FullPath, "21.0.5", "jdks", "jdk");

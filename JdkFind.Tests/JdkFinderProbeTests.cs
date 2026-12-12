@@ -22,6 +22,7 @@ public class JdkFinderProbeTests : IDisposable
                                                            cat >&2 <<'EOPROBE'
                                                            java.version = 17.0.9
                                                            java.vendor = Probe Vendor
+                                                           java.vendor.version = Probe-17.0.9
                                                            java.runtime.name = Probe Runtime
                                                            java.runtime.version = 17.0.9+1
                                                            java.vm.name = Probe VM
@@ -37,6 +38,7 @@ public class JdkFinderProbeTests : IDisposable
             """
             JAVA_VERSION="21.0.5"
             IMPLEMENTOR="Release Vendor"
+            IMPLEMENTOR_VERSION="Release-21.0.5+3"
             JAVA_RUNTIME_NAME="Release Runtime"
             JAVA_RUNTIME_VERSION="21.0.5+3"
             JAVA_VM_NAME="Release VM"
@@ -50,6 +52,7 @@ public class JdkFinderProbeTests : IDisposable
         // The binary's own word beats the release file's claim.
         Assert.Equal("17.0.9", executable.Version.Original);
         Assert.Equal("Probe Vendor", executable.VendorRaw);
+        Assert.Equal("Probe-17.0.9", executable.VendorVersion);
         Assert.Equal("testarch", executable.Architecture);
         Assert.Equal("TestOS", executable.OsName);
         Assert.Equal("Probe Runtime", executable.RuntimeName);
@@ -73,6 +76,7 @@ public class JdkFinderProbeTests : IDisposable
             """
             JAVA_VERSION="21.0.5"
             IMPLEMENTOR="Release Vendor"
+            IMPLEMENTOR_VERSION="Release-21.0.5+3"
             JAVA_RUNTIME_NAME="Release Runtime"
             JAVA_RUNTIME_VERSION="21.0.5+3"
             JAVA_VM_NAME="Release VM"
@@ -83,6 +87,7 @@ public class JdkFinderProbeTests : IDisposable
 
         Assert.NotNull(executable);
         Assert.Null(executable.StartFailure);
+        Assert.Equal("Release-21.0.5+3", executable.VendorVersion);
         Assert.Equal("Release Runtime", executable.RuntimeName);
         Assert.Equal("21.0.5+3", executable.RuntimeVersion);
         Assert.Equal("Release VM", executable.VmName);

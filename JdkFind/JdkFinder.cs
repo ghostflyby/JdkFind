@@ -580,6 +580,8 @@ public sealed record JdkFinder
                 properties?.GetValueOrDefault("java.version") ?? release?.GetValueOrDefault("JAVA_VERSION")),
             VendorRaw = vendorRaw ?? string.Empty,
             Vendor = JvmIdentity.DetectVendor(vendorRaw),
+            VendorVersion = NonEmpty(properties?.GetValueOrDefault("java.vendor.version"))
+                            ?? NonEmpty(release?.GetValueOrDefault("IMPLEMENTOR_VERSION")) ?? string.Empty,
             OsName = NonEmpty(properties?.GetValueOrDefault("os.name"))
                      ?? NonEmpty(release?.GetValueOrDefault("OS_NAME")) ?? string.Empty,
             Architecture = NonEmpty(properties?.GetValueOrDefault("os.arch"))
