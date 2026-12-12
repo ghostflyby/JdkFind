@@ -70,7 +70,7 @@ key always present, additive-only within a major version.
 | Key                              | Type           | Meaning                                                                 |
 |----------------------------------|----------------|-------------------------------------------------------------------------|
 | `home`                           | string         | Installation home directory                                             |
-| `version`                        | string         | Raw `JAVA_VERSION` from the release file                                |
+| `version`                        | string         | Raw release `JAVA_VERSION`, falling back to the probed `java.version`   |
 | `languageVersion`                | number \| null | Feature version (e.g. `21`)                                             |
 | `hasCompiler`                    | boolean        | Ships `javac`                                                           |
 | `prerelease`                     | boolean        | Pre-release build (`25-ea`, `24.0.1-ea+5`)                              |
@@ -193,9 +193,12 @@ override; the async twins take a cancellation token). JVM-affecting variables
 describes the binary, not the shell — discovery probes strip the same
 variables. The factories treat a non-zero exit as a start failure; the
 home-backed discovery probe tolerates it, so a runtime that printed properties
-and then exited non-zero still contributes them. Binary-reported values win over
-the release file, which fills only the gaps. `FromExecutable` requires a path (a
-bare `java` is rejected because the OS would resolve it through `PATH`).
+and then exited non-zero still contributes them. On `JavaExecutable`,
+binary-reported values win over the release file, which fills only the gaps;
+the `Jvm` projection keeps the release file authoritative and fills its
+missing identity values (version, vendor, distribution) from the probe.
+`FromExecutable` requires a path (a bare `java` is rejected because the OS
+would resolve it through `PATH`).
 
 ## Build and test
 

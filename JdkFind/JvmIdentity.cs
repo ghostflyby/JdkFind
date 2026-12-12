@@ -7,11 +7,12 @@ namespace JdkFind;
 ///     Detects the normalized vendor and the foojay-style distribution of an
 ///     installation as two independent axes. Both read the installation's own
 ///     identity strings — the release file's IMPLEMENTOR / IMPLEMENTOR_VERSION
-///     plus the GRAALVM_VERSION hint, falling back to the java.vendor system
-///     property captured by the runtime probe. The vendor applies a Gradle-
-///     inspired indicator set (not a full mirror of it) to the raw IMPLEMENTOR /
-///     java.vendor value, while the distribution runs its own pattern set with
-///     IMPLEMENTOR_VERSION taking precedence over the raw vendor string.
+///     plus the GRAALVM_VERSION hint, falling back to the java.vendor /
+///     java.vendor.version system properties captured by the runtime probe. The
+///     vendor applies a Gradle-inspired indicator set (not a full mirror of it)
+///     to the raw IMPLEMENTOR / java.vendor value, while the distribution runs
+///     its own pattern set with IMPLEMENTOR_VERSION taking precedence over the
+///     raw vendor string.
 ///     Matching is a case-insensitive substring search with the more specific
 ///     families first (the GraalVM community before Oracle, Mandrel before
 ///     Red Hat).
@@ -150,8 +151,9 @@ internal static partial class JvmIdentity
     }
 
     /// <summary>
-    ///     Maps the installation onto its foojay-style distribution. The release
-    ///     file's IMPLEMENTOR_VERSION is the sharpest hint and wins over the raw
+    ///     Maps the installation onto its foojay-style distribution. The
+    ///     IMPLEMENTOR_VERSION string (release file, falling back to the probed
+    ///     java.vendor.version) is the sharpest hint and wins over the raw
     ///     vendor string. The GRAALVM_VERSION release key sits between the two:
     ///     real Oracle GraalVM files carry IMPLEMENTOR="Oracle Corporation" with
     ///     no branded IMPLEMENTOR_VERSION, so the key must outrank the plain

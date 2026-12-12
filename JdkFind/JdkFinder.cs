@@ -20,8 +20,9 @@ public sealed record JdkFinder
 
     /// <summary>
     ///     Execute each candidate's own java executable, probing its runtime
-    ///     properties (runtime/VM name and version, vendor, architecture, OS
-    ///     name) onto the installation's <see cref="Jvm.Executable" />. Adds a
+    ///     properties (runtime/VM name and version, vendor and vendor version,
+    ///     architecture, OS name) onto the installation's
+    ///     <see cref="Jvm.Executable" />. Adds a
     ///     few hundred milliseconds per installation; failures degrade silently —
     ///     the release-file metadata stands and <see cref="Jvm.Executable" />
     ///     carries the release-derived identity plus
@@ -580,6 +581,8 @@ public sealed record JdkFinder
                 properties?.GetValueOrDefault("java.version") ?? release?.GetValueOrDefault("JAVA_VERSION")),
             VendorRaw = vendorRaw ?? string.Empty,
             Vendor = JvmIdentity.DetectVendor(vendorRaw),
+            VendorVersion = NonEmpty(properties?.GetValueOrDefault("java.vendor.version"))
+                            ?? NonEmpty(release?.GetValueOrDefault("IMPLEMENTOR_VERSION")) ?? string.Empty,
             OsName = NonEmpty(properties?.GetValueOrDefault("os.name"))
                      ?? NonEmpty(release?.GetValueOrDefault("OS_NAME")) ?? string.Empty,
             Architecture = NonEmpty(properties?.GetValueOrDefault("os.arch"))

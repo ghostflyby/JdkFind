@@ -21,6 +21,7 @@ public class JvmJsonContractTests
             Version = JvmVersion.Parse("21.0.12.1"),
             VendorRaw = "Azul Systems, Inc.",
             Vendor = JvmVendor.Azul,
+            VendorVersion = "Zulu-21.0.12.1+1",
             OsName = "Darwin",
             Architecture = "aarch64",
             RuntimeName = "OpenJDK Runtime Environment",
@@ -103,6 +104,7 @@ public class JvmJsonContractTests
             ("version", JsonValueKind.String),
             ("vendorRaw", JsonValueKind.String),
             ("vendor", JsonValueKind.String),
+            ("vendorVersion", JsonValueKind.String),
             ("osName", JsonValueKind.String),
             ("architecture", JsonValueKind.String),
             ("runtimeName", JsonValueKind.String),
@@ -135,11 +137,12 @@ public class JvmJsonContractTests
         Assert.Equal("Unknown", root.GetProperty("distribution").GetString());
 
         var executable = root.GetProperty("executable");
-        Assert.Equal(12, executable.EnumerateObject().Count());
+        Assert.Equal(13, executable.EnumerateObject().Count());
         Assert.Equal(JsonValueKind.Null, executable.GetProperty("home").ValueKind);
         Assert.Equal(string.Empty, executable.GetProperty("version").GetString());
         Assert.Equal(string.Empty, executable.GetProperty("vendorRaw").GetString());
         Assert.Equal("Unknown", executable.GetProperty("vendor").GetString());
+        Assert.Equal(string.Empty, executable.GetProperty("vendorVersion").GetString());
         Assert.Equal(JsonValueKind.Null, executable.GetProperty("runtimeName").ValueKind);
         Assert.Equal(JsonValueKind.Null, executable.GetProperty("runtimeVersion").ValueKind);
         Assert.Equal(string.Empty, executable.GetProperty("vmName").GetString());
@@ -429,6 +432,7 @@ public class JvmJsonContractTests
         Assert.Equal(FullyPopulated.Executable.Version, executable.Version);
         Assert.Equal(FullyPopulated.Executable.VendorRaw, executable.VendorRaw);
         Assert.Equal(FullyPopulated.Executable.Vendor, executable.Vendor);
+        Assert.Equal(FullyPopulated.Executable.VendorVersion, executable.VendorVersion);
         Assert.Equal(FullyPopulated.Executable.OsName, executable.OsName);
         Assert.Equal(FullyPopulated.Executable.Architecture, executable.Architecture);
         Assert.Equal(FullyPopulated.Executable.RuntimeName, executable.RuntimeName);

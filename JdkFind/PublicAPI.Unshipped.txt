@@ -1,1 +1,3 @@
 #nullable enable
+JdkFind.JavaExecutable.VendorVersion.get -> string!
+JdkFind.JavaExecutable.VendorVersion.init -> void

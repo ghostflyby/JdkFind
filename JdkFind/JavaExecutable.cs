@@ -33,13 +33,14 @@ public sealed record JavaExecutable
     ///     <see cref="Home" /> when known — otherwise the home derived by walking
     ///     up from <see cref="Path" /> (a JDK 8 outer home whose binary lives in
     ///     <c>jre/bin</c> yields the inner JRE rather than the outer JDK) — and
-    ///     the release file found there supplies the installation facts, with
-    ///     <see cref="Jvm.Executable" /> being this instance — no child process is
-    ///     spawned. Filesystem reads happen on every access, and discovery data
-    ///     such as <see cref="Jvm.Providers" /> cannot be restored, so for a
-    ///     runtime obtained from a <see cref="Jvm" />, that instance remains the
-    ///     better handle. Null when no home is recognizable or its release file
-    ///     is unreadable.
+    ///     the release file found there supplies the installation facts it
+    ///     carries, with the identity values it omits filled from this binary's
+    ///     probe, <see cref="Jvm.Executable" /> being this instance — no child
+    ///     process is spawned. Filesystem reads happen on every access, and
+    ///     discovery data such as <see cref="Jvm.Providers" /> cannot be restored,
+    ///     so for a runtime obtained from a <see cref="Jvm" />, that instance
+    ///     remains the better handle. Null when no home is recognizable or its
+    ///     release file is unreadable.
     /// </summary>
     [JsonIgnore]
     public Jvm? Installation
@@ -83,6 +84,11 @@ public sealed record JavaExecutable
     /// <see cref="JvmVendor.Unknown" />.</summary>
     public JvmVendor Vendor { get; init; }
 
+    /// <summary>The binary's reported <c>java.vendor.version</c>, falling back
+    /// to the release file's <c>IMPLEMENTOR_VERSION</c>; empty when neither
+    /// reports it.</summary>
+    public string VendorVersion { get; init; } = string.Empty;
+
     /// <summary>The binary's reported <c>os.name</c>, falling back to the release
     /// file's <c>OS_NAME</c>; empty when neither reports it.</summary>
     public string OsName { get; init; } = string.Empty;
@@ -119,6 +125,7 @@ public sealed record JavaExecutable
         Version.Equals(other.Version) &&
         string.Equals(VendorRaw, other.VendorRaw, StringComparison.Ordinal) &&
         Vendor == other.Vendor &&
+        string.Equals(VendorVersion, other.VendorVersion, StringComparison.Ordinal) &&
         string.Equals(OsName, other.OsName, StringComparison.Ordinal) &&
         string.Equals(Architecture, other.Architecture, StringComparison.Ordinal) &&
         string.Equals(RuntimeName, other.RuntimeName, StringComparison.Ordinal) &&
@@ -136,6 +143,7 @@ public sealed record JavaExecutable
         hash.Add(Version);
         hash.Add(VendorRaw);
         hash.Add(Vendor);
+        hash.Add(VendorVersion);
         hash.Add(OsName);
         hash.Add(Architecture);
         hash.Add(RuntimeName);

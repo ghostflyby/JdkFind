@@ -5,9 +5,10 @@ namespace JdkFind;
 
 /// <summary>
 ///     A located JVM installation: a java home directory and what its release
-///     file says about it. Running a java program needs only the binary —
-///     <see cref="Executable" /> — while the installation owns the layout
-///     questions (the compiler, other executables via <see cref="Resolve" />).
+///     file and probed binary say about it. Running a java program needs only
+///     the binary — <see cref="Executable" /> — while the installation owns the
+///     layout questions (the compiler, other executables via
+///     <see cref="Resolve" />).
 /// </summary>
 public sealed record Jvm
 {
@@ -21,10 +22,12 @@ public sealed record Jvm
     /// <summary>The home's own java binary — probed when runtime probing ran.</summary>
     public required JavaExecutable Executable { get; init; }
 
-    /// <summary>The JDK version — a comparable value that also carries the raw <c>JAVA_VERSION</c> string.</summary>
+    /// <summary>The JDK version — a comparable value that also carries the raw
+    /// version string: the release file's <c>JAVA_VERSION</c>, falling back to
+    /// the probed <c>java.version</c> when the release file omits it.</summary>
     public required JvmVersion Version { get; init; }
 
-    /// <summary>The feature version extracted from <c>JAVA_VERSION</c>; null when it is unparseable.</summary>
+    /// <summary>The feature version extracted from <see cref="Version" />; null when it is unparseable.</summary>
     public int? LanguageVersion { get; init; }
 
     /// <summary>
@@ -63,7 +66,8 @@ public sealed record Jvm
     /// <summary>True when <see cref="Version" /> is a pre-release build.</summary>
     public bool Prerelease => Version.IsPreRelease;
 
-    /// <summary>The release file's raw <c>IMPLEMENTOR</c> string; null when absent.</summary>
+    /// <summary>The raw vendor string: the release file's <c>IMPLEMENTOR</c>,
+    /// falling back to the probed <c>java.vendor</c>; null when neither reports one.</summary>
     public string? VendorRaw { get; init; }
 
     /// <summary>The normalized upstream vendor the raw string matched, or <see cref="JvmVendor.Unknown" />.</summary>
@@ -105,12 +109,18 @@ public sealed record Jvm
     public override string ToString() =>
         $"{LanguageVersion?.ToString() ?? "?"} ({Version}) {Distribution} — {Home.FullName}";
 
-    /// <summary>Builds the installation a release file describes, with
-    /// <paramref name="executable" /> as its own java binary.</summary>
+    /// <summary>Builds the installation the release file and the probed binary
+    /// describe: release values win, and the probed identity fills the values
+    /// the release file omits. <paramref name="executable" /> is the
+    /// installation's own java binary.</summary>
     internal static Jvm FromRelease(string homePath, JavaExecutable executable, IReadOnlyDictionary<string, string> release)
     {
-        var version = JvmVersion.Parse(release.GetValueOrDefault("JAVA_VERSION"));
-        var vendorRaw = NonEmpty(release.GetValueOrDefault("IMPLEMENTOR"));
+        var releaseVersion = NonEmpty(release.GetValueOrDefault("JAVA_VERSION"));
+        var version = releaseVersion is null ? executable.Version : JvmVersion.Parse(releaseVersion);
+        var vendorRaw = NonEmpty(release.GetValueOrDefault("IMPLEMENTOR"))
+                        ?? NonEmpty(executable.VendorRaw);
+        var implementorVersion = NonEmpty(release.GetValueOrDefault("IMPLEMENTOR_VERSION"))
+                                 ?? NonEmpty(executable.VendorVersion);
 
         return new Jvm
         {
@@ -123,7 +133,7 @@ public sealed record Jvm
             VendorRaw = vendorRaw,
             Vendor = JvmIdentity.DetectVendor(vendorRaw),
             Distribution = JvmIdentity.DetectDistribution(
-                NonEmpty(release.GetValueOrDefault("IMPLEMENTOR_VERSION")),
+                implementorVersion,
                 vendorRaw,
                 release.ContainsKey("GRAALVM_VERSION")),
         };

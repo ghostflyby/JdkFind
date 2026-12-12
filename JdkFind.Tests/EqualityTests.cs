@@ -23,6 +23,7 @@ public class EqualityTests
         Version = JvmVersion.Parse(version),
         VendorRaw = "probe vendor",
         Vendor = JvmVendor.Unknown,
+        VendorVersion = "probe vendor version",
         OsName = "Linux",
         Architecture = "x64",
         RuntimeName = "Runtime",
@@ -116,6 +117,7 @@ public class EqualityTests
         Assert.NotEqual(executable, executable with { Version = JvmVersion.Parse("21.0.6") });
         Assert.NotEqual(executable, executable with { VendorRaw = "other" });
         Assert.NotEqual(executable, executable with { Vendor = JvmVendor.Azul });
+        Assert.NotEqual(executable, executable with { VendorVersion = "other" });
         Assert.NotEqual(executable, executable with { OsName = "other" });
         Assert.NotEqual(executable, executable with { Architecture = "other" });
         Assert.NotEqual(executable, executable with { RuntimeName = "other" });
