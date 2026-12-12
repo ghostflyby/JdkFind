@@ -40,7 +40,7 @@ internal static class CommandLine
         Options options;
         try
         {
-            options = Options.Parse(args);
+            options = Options.Parse(args, finder);
         }
         catch (ArgumentException exception)
         {
@@ -61,11 +61,11 @@ internal static class CommandLine
     private static async Task<int> ExecuteAsync(
         Options options, CancellationToken cancellationToken, JdkFinder? finder)
     {
-        // The completions command prints an embedded script and never scans.
-        // It must run before the default-finder fallback below (which reads
-        // the machine's env and PATH), and the filters and --json do not
-        // apply to it — the script itself is the output contract. The init
-        // command is the same kind of pure emitter.
+        // The completions command generates a script from the command tree and
+        // never scans. It must run before the default-finder fallback below
+        // (which reads the machine's env and PATH), and the filters and --json
+        // do not apply to it — the script itself is the output contract. The
+        // init command is the same kind of pure emitter.
         if (options.Command == SubCommand.Completions)
             return WriteCompletions(options);
 
@@ -87,7 +87,7 @@ internal static class CommandLine
             return ExitCancelled;
         }
 
-        var matches = located.Where(jvm => MatchesFilters(jvm, options)).ToList();
+        var matches = located.Where(jvm => MatchesFilters(jvm, options.ToFilters())).ToList();
 
         if (matches.Count == 0)
             return ExitNotFound;
@@ -95,7 +95,7 @@ internal static class CommandLine
         // Every default-command mode selects exactly one installation: newest
         // version first, then compiler-carrying preferred, then first-discovered.
         // Same machine state always produces the same selection.
-        var chosen = matches.OrderByDescending(jvm => jvm, SelectionOrder).First();
+        var chosen = Select(matches)!;
 
         // Run mode: '-- <command>' executes with the installation's environment
         // instead of printing anything.
@@ -143,9 +143,10 @@ internal static class CommandLine
     }
 
     /// <summary>Serves the completions command: without a shell it lists what
-    /// this build carries, otherwise it writes the embedded script verbatim
-    /// to stdout. A known shell whose script was excluded at build time is a
-    /// usage error, distinct from an unknown shell caught at parse time.</summary>
+    /// this build carries, otherwise it generates that shell's script from the
+    /// command tree and writes it to stdout. A known shell whose script was
+    /// excluded at build time is a usage error, distinct from an unknown shell
+    /// caught at parse time.</summary>
     private static int WriteCompletions(Options options)
     {
         if (options.Shell is null)
@@ -157,7 +158,7 @@ internal static class CommandLine
             return ExitSuccess;
         }
 
-        var script = Completions.ReadScript(options.Shell);
+        var script = Completions.Generate(options.Root, options.Shell);
         if (script is null)
         {
             Console.Error.WriteLine($"No completion script for '{options.Shell}' in this build.");
@@ -222,13 +223,19 @@ internal static class CommandLine
         _ => Math.Max(version.Revision, 0),
     };
 
-    private static bool MatchesFilters(Jvm jvm, Options options) =>
-        (options.VersionPrefix is null || MatchesVersion(jvm, options.VersionPrefix)) &&
-        (options.Release is null || jvm.SupportsSource(options.Release.Value)) &&
-        (!options.JdkOnly || jvm.HasCompiler) &&
-        MatchesVendorFilter(jvm, options.Vendor) &&
-        MatchesDistributionFilter(jvm, options.Distribution) &&
-        MatchesArchFilter(jvm, options.Architecture);
+    internal static bool MatchesFilters(Jvm jvm, in JvmFilters filters) =>
+        (filters.VersionPrefix is null || MatchesVersion(jvm, filters.VersionPrefix)) &&
+        (filters.Release is null || jvm.SupportsSource(filters.Release.Value)) &&
+        (!filters.JdkOnly || jvm.HasCompiler) &&
+        MatchesVendorFilter(jvm, filters.Vendor) &&
+        MatchesDistributionFilter(jvm, filters.Distribution) &&
+        MatchesArchFilter(jvm, filters.Architecture);
+
+    /// <summary>The selection every default-command mode shares: newest version
+    /// first, compiler-carrying installations preferred on ties. Same machine
+    /// state always produces the same selection.</summary>
+    internal static Jvm? Select(IEnumerable<Jvm> matches) =>
+        matches.OrderByDescending(jvm => jvm, SelectionOrder).FirstOrDefault();
 
     /// <summary>
     ///     A JVM passes the vendor filter when the text hits the normalized vendor name
@@ -301,3 +308,15 @@ internal static class CommandLine
         writer.WriteLine($"providers: {string.Join(", ", jvm.Providers)}");
     }
 }
+
+/// <summary>
+///     The selection filters as a value, so execution and completion apply one
+///     definition to the located installations.
+/// </summary>
+internal readonly record struct JvmFilters(
+    string? VersionPrefix,
+    int? Release,
+    bool JdkOnly,
+    string? Vendor,
+    string? Distribution,
+    string? Architecture);

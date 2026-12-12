@@ -31,7 +31,7 @@ internal sealed class Options
                                            jdkfind [version] -- <command>        Run <command> with JAVA_HOME and bin/ of the selection (exec on Unix, spawn on Windows)
                                            jdkfind info [version] [options]      Print one installation's details
                                            jdkfind list [options]                List all matching installations
-                                           jdkfind completions [shell] [options]  Print a shell-completion script (bash, zsh, fish, powershell)
+                                           jdkfind completions [shell] [options]  Print a shell-completion script (bash, zsh, fish, powershell, nushell)
                                            jdkfind env [version] [--format f]    Print shell code exporting JAVA_HOME of the selection
                                            jdkfind init [shell]                  Print a shell wrapper providing env in the current shell
 
@@ -64,7 +64,8 @@ internal sealed class Options
 
     internal SubCommand Command { get; private set; }
 
-    /// <summary>Shell named after 'completions' (bash, zsh, fish, powershell), or null to list.</summary>
+    /// <summary>Shell named after 'completions' (bash, zsh, fish, powershell,
+    /// nushell) or 'init' (the first four), or null to list.</summary>
     internal string? Shell { get; private set; }
 
     /// <summary>The env output shell (sh, fish or powershell); null means the
@@ -94,13 +95,28 @@ internal sealed class Options
 
     internal bool NoProbe { get; private set; }
 
+    /// <summary>The root command, for services that need the whole tree — the
+    /// completion generator walks it.</summary>
+    internal RootCommand Root => _tree.Root;
+
+    /// <summary>The selection filters this parse produced, applied identically by
+    /// execution and by completion.</summary>
+    internal JvmFilters ToFilters() =>
+        new(VersionPrefix, Release, JdkOnly, Vendor, Distribution, Architecture);
+
     /// <summary>Parses the arguments through System.CommandLine — the '--' tail
     /// lands on <see cref="CommandArgs" /> — surfacing the first parse error as an
     /// ArgumentException. The execution is bound later, by
     /// <see cref="InvokeAsync" />.</summary>
-    internal static Options Parse(string[] args)
+    /// <param name="args">The command line, without the program name.</param>
+    /// <param name="finder">
+    ///     The finder completion sources scan with, or null for the default one;
+    ///     tests supply a fixture-backed finder here so a completion request never
+    ///     reads the real machine.
+    /// </param>
+    internal static Options Parse(string[] args, JdkFinder? finder = null)
     {
-        var tree = CreateTree();
+        var tree = CreateTree(finder);
 
         // Everything after '--' never reaches the parser: it is the verbatim
         // command for run mode.
@@ -139,7 +155,7 @@ internal sealed class Options
     /// <summary>Assembles the parse-only command tree. A placeholder root action
     /// marks the default command callable for bare `jdkfind`; the real execution
     /// is bound by <see cref="InvokeAsync" /> after parsing.</summary>
-    private static CommandTree CreateTree()
+    private static CommandTree CreateTree(JdkFinder? finder)
     {
         var operands = new Argument<string[]>("operands")
         {
@@ -152,9 +168,13 @@ internal sealed class Options
             Description = "Numeric version prefix (21, 21.0.5)", Arity = ArgumentArity.ZeroOrOne,
         };
 
+        // The boolean options are switches, not values: ArgumentArity.Zero keeps
+        // the generated completion scripts from offering True/False after them.
         var json = new Option<bool>("--json", "-j")
         {
-            Description = "Write JSON to stdout (list: array; others: single object)", Recursive = true,
+            Description = "Write JSON to stdout (list: array; others: single object)",
+            Recursive = true,
+            Arity = ArgumentArity.Zero,
         };
 
         var vendor = new Option<string>("--vendor")
@@ -186,12 +206,16 @@ internal sealed class Options
 
         var jdkOnly = new Option<bool>("--jdk-only")
         {
-            Description = "Only installations that ship a compiler (skip runtimes)", Recursive = true,
+            Description = "Only installations that ship a compiler (skip runtimes)",
+            Recursive = true,
+            Arity = ArgumentArity.Zero,
         };
 
         var noProbe = new Option<bool>("--no-probe")
         {
-            Description = "Skip executing each JVM for runtime properties", Recursive = true,
+            Description = "Skip executing each JVM for runtime properties",
+            Recursive = true,
+            Arity = ArgumentArity.Zero,
         };
 
         var info = new Command("info")
@@ -220,7 +244,7 @@ internal sealed class Options
 
         var completions = new Command("completions")
         {
-            Description = "Print a shell-completion script (bash, zsh, fish, powershell)",
+            Description = "Print a shell-completion script (bash, zsh, fish, powershell, nushell)",
             TreatUnmatchedTokensAsErrors = true,
         };
         completions.Add(shell);
@@ -303,6 +327,16 @@ internal sealed class Options
             VersionOption = versionOption,
         };
 
+        // The help usage line and the generated completion scripts name the
+        // command after the installed tool rather than after whatever the
+        // running executable happens to be called.
+        root.HelpName = Completions.CommandName;
+
+        // Completion sources answer from the tree, so they are wired once the
+        // tree is complete. The scan they run is deferred until a source is
+        // actually consulted.
+        CliCompletions.Attach(tree, finder);
+
         // Parse-only tree: with subcommands present the framework would demand
         // one of them; the placeholder just marks the root (the default command)
         // callable for bare `jdkfind`. InvokeAsync binds the real execution.
@@ -323,9 +357,11 @@ internal sealed class Options
                 : listVersion is not null ? ValidateVersionPrefix(listVersion)
                 : envVersion is not null ? ValidateVersionPrefix(envVersion)
                 : null,
-            Shell = parseResult.GetValue(tree.Shell) is { } shellText ? ValidateShell(shellText)
-                : parseResult.GetValue(tree.InitShell) is { } initShellText ? ValidateShell(initShellText)
-                : null,
+            Shell = parseResult.GetValue(tree.Shell) is { } shellText
+                ? ValidateShell(shellText, Completions.KnownShells())
+                : parseResult.GetValue(tree.InitShell) is { } initShellText
+                    ? ValidateShell(initShellText, ShellInit.AvailableShells())
+                    : null,
             Format = parseResult.GetValue(tree.Format) is { } formatText ? ValidateFormat(formatText) : null,
             OutputJson = parseResult.GetValue(tree.Json),
             Vendor = parseResult.GetValue(tree.Vendor),
@@ -426,10 +462,10 @@ internal sealed class Options
 
     /// <summary>The completions argument must name a shell the CLI knows; a
     /// build that excluded the script reports that at execution time.</summary>
-    private static string ValidateShell(string text) =>
-        Completions.IsKnownShell(text)
+    private static string ValidateShell(string text, IReadOnlyList<string> shells) =>
+        shells.Contains(text, StringComparer.OrdinalIgnoreCase)
             ? text.ToLowerInvariant()
-            : throw new ArgumentException($"Unknown shell '{text}'. Shells: bash, zsh, fish, powershell.");
+            : throw new ArgumentException($"Unknown shell '{text}'. Shells: {string.Join(", ", shells)}.");
 
     /// <summary>The env output shells; bash and zsh share the sh statements.</summary>
     private static string ValidateFormat(string text) =>
