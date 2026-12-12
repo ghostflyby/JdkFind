@@ -27,6 +27,8 @@ JdkFind.JavaExecutable.Vendor.get -> JdkFind.JvmVendor
 JdkFind.JavaExecutable.Vendor.init -> void
 JdkFind.JavaExecutable.VendorRaw.get -> string!
 JdkFind.JavaExecutable.VendorRaw.init -> void
+JdkFind.JavaExecutable.VendorVersion.get -> string!
+JdkFind.JavaExecutable.VendorVersion.init -> void
 JdkFind.JavaExecutable.Version.get -> JdkFind.JvmVersion
 JdkFind.JavaExecutable.Version.init -> void
 JdkFind.JavaExecutable.VmName.get -> string!
