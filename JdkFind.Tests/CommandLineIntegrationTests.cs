@@ -414,26 +414,40 @@ public class CommandLineIntegrationTests : IDisposable
 
         Assert.Equal(0, exitCode);
         // The registry order is part of the contract; the default build
-        // embeds all four scripts.
+        // generates every script.
         Assert.Equal(
-            ["bash", "zsh", "fish", "powershell"],
+            ["bash", "zsh", "fish", "powershell", "nushell"],
             stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
         Assert.Contains("jdkfind completions", stderr);
     }
 
     [Theory]
     [InlineData("bash", "complete -F _jdkfind jdkfind")]
-    [InlineData("zsh", "compdef _jdkfind jdkfind")]
+    [InlineData("zsh", "#compdef jdkfind")]
     [InlineData("fish", "complete -c jdkfind")]
     [InlineData("powershell", "Register-ArgumentCompleter")]
+    [InlineData("nushell", "export extern \"jdkfind\"")]
     [InlineData("BASH", "complete -F _jdkfind jdkfind")]
-    public void CompletionsCommand_Shell_WritesEmbeddedScriptToStdout(string shell, string marker)
+    public void CompletionsCommand_Shell_WritesGeneratedScriptToStdout(string shell, string marker)
     {
         var (exitCode, stdout, stderr) = RunCli(["completions", shell], StubFinder());
 
         Assert.Equal(0, exitCode);
         Assert.Contains(marker, stdout);
         Assert.Equal(string.Empty, stderr);
+    }
+
+    [Fact]
+    public void Suggestion_Directive_RunModeOffersTheSelectionBinTools()
+    {
+        var jdk = TestJdk.Create(_temp.FullPath, "21.0.5", "jdks", "jdk");
+
+        // The command word after '--' runs with JAVA_HOME/bin prepended, so the
+        // candidates are that installation's own tools.
+        var (exitCode, stdout, _) = RunCli(["[suggest:11]", "jdkfind -- "], StubFinder(jdk));
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains(Path.GetFileNameWithoutExtension(JavaHomeLayout.JavaExecutableName), stdout);
     }
 
     [Fact]
@@ -452,7 +466,24 @@ public class CommandLineIntegrationTests : IDisposable
         var (exitCode, stdout, _) = RunCli(["completions", "bash", "--json"], StubFinder());
 
         Assert.Equal(0, exitCode);
-        Assert.StartsWith("# bash completion for the jdkfind dotnet tool.", stdout);
+        Assert.StartsWith("#!/usr/bin/env bash", stdout);
+    }
+
+    [Fact]
+    public void Suggestion_Directive_OffersVersionPrefixesAndBinTools()
+    {
+        var jdk = TestJdk.Create(_temp.FullPath, "21.0.5", "jdks", "jdk");
+
+        // The generated scripts call back into the process with the framework's
+        // [suggest] directive; the values come from one no-probe scan of the
+        // fixtures, so the completion never executes a JVM.
+        var (exitCode, stdout, _) = RunCli(["[suggest:9]", "jdkfind "], StubFinder(jdk));
+
+        Assert.Equal(0, exitCode);
+        var suggestions = stdout.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains("21.0.5", suggestions);
+        // Tools are offered by the name the user types, without the .exe suffix.
+        Assert.Contains(Path.GetFileNameWithoutExtension(JavaHomeLayout.JavaExecutableName), suggestions);
     }
 
     [Fact]

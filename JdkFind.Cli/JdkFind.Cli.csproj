@@ -33,6 +33,11 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <IncludeSymbols>true</IncludeSymbols>
     <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <!-- InvariantGlobalization leaves the CurrentUICulture invariant, so the
+         satellite resource assemblies of the BCL and of System.CommandLine can
+         never be selected; drop them from the package instead of shipping
+         ~250 KB of unreachable strings. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <EmbedUntrackedSources>true</EmbedUntrackedSources>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
   </PropertyGroup>
@@ -46,29 +51,29 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="System.CommandLine" Version="2.0.14"/>
+    <PackageReference Include="System.CommandLine" Version="3.0.1"/>
+    <!-- Generates the shell-completion scripts from the command tree; the
+         values that only exist at runtime are served back through the
+         framework's [suggest] directive by CliCompletions. -->
+    <PackageReference Include="System.CommandLine.StaticCompletions" Version="3.0.1"/>
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\JdkFind\JdkFind.csproj"/>
   </ItemGroup>
 
-  <!-- Completion scripts embedded as manifest resources and served by the
-       `completions` command. JdkFindCompletionsExclude lists shells to leave
-       out of the embedding — canonical shell names (bash, zsh, fish,
-       powershell), semicolon-separated, case-insensitive — for packaging
-       channels that install completion files themselves and prefer the
-       command not to offer them; the runtime then reports the shell as not
-       available in this build. -->
-  <ItemGroup>
-    <EmbeddedResource Include="completions/jdkfind.bash" LogicalName="jdkfind.completions.bash"
-                      Condition="!$([System.String]::Copy('$(JdkFindCompletionsExclude)').ToLower().Contains('bash'))"/>
-    <EmbeddedResource Include="completions/jdkfind.zsh" LogicalName="jdkfind.completions.zsh"
-                      Condition="!$([System.String]::Copy('$(JdkFindCompletionsExclude)').ToLower().Contains('zsh'))"/>
-    <EmbeddedResource Include="completions/jdkfind.fish" LogicalName="jdkfind.completions.fish"
-                      Condition="!$([System.String]::Copy('$(JdkFindCompletionsExclude)').ToLower().Contains('fish'))"/>
-    <EmbeddedResource Include="completions/jdkfind.ps1" LogicalName="jdkfind.completions.powershell"
-                      Condition="!$([System.String]::Copy('$(JdkFindCompletionsExclude)').ToLower().Contains('powershell'))"/>
+  <!-- JdkFindCompletionsExclude lists shells to leave out of the generated
+       scripts — canonical shell names (bash, zsh, fish, powershell, nushell),
+       semicolon-separated, case-insensitive — for packaging channels that
+       install completion files themselves and prefer the command not to offer
+       them; the runtime then reports the shell as not available in this build.
+       Recorded as assembly metadata because the shell list is now generated at
+       runtime rather than embedded as resources. -->
+  <ItemGroup Condition="'$(JdkFindCompletionsExclude)' != ''">
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>JdkFind.CompletionsExclude</_Parameter1>
+      <_Parameter2>$(JdkFindCompletionsExclude)</_Parameter2>
+    </AssemblyAttribute>
   </ItemGroup>
 
   <ItemGroup>
