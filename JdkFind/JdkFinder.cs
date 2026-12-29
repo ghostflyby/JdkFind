@@ -101,6 +101,14 @@ public sealed record JdkFinder
         return results.OfType<Jvm>().ToArray();
     }
 
+    /// <summary>The per-home unit behind <see cref="LocateAsync" />: the
+    /// installation one validated home yields, probing when
+    /// <see cref="ProbeRuntimeProperties" /> is on. Null when the release file —
+    /// expected to exist on a validated home — turns out to be unreadable.</summary>
+    internal Task<Jvm?> LocateHomeAsync(
+        string homePath, IReadOnlyList<string> providers, CancellationToken cancellationToken) =>
+        CreateJvmAsync((homePath, [.. providers]), ProbeRuntimeProperties, cancellationToken);
+
     /// <summary>
     ///     Locates java executables directly: every located installation's own
     ///     <see cref="Jvm.Executable" /> plus a standalone <c>java</c> binary found
@@ -607,14 +615,14 @@ public sealed record JdkFinder
     ///     <c>/Library/Java</c> aliases); compared case-insensitively on the
     ///     case-insensitive platforms.
     /// </summary>
-    private static string GetDeduplicationKey(string path)
+    internal static string GetDeduplicationKey(string path)
     {
         try
         {
             return ResolveSymlinks(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
         }
-        catch (Exception exception) when (exception is IOException or SecurityException
-                                              or ArgumentException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                                              or SecurityException or ArgumentException or NotSupportedException)
         {
             return path;
         }
@@ -681,7 +689,8 @@ public sealed record JdkFinder
             {
                 target = new DirectoryInfo(resolved).LinkTarget;
             }
-            catch (Exception exception) when (exception is IOException or SecurityException)
+            catch (Exception exception) when (
+                exception is IOException or UnauthorizedAccessException or SecurityException)
             {
                 return fullPath;
             }

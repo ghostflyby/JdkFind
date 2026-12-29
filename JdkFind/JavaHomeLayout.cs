@@ -43,6 +43,48 @@ public static class JavaHomeLayout
     private static string JreJavaExecutablePath(string homeDirectory) =>
         Path.Combine(homeDirectory, "jre", "bin", JavaExecutableName);
 
+    /// <summary>
+    ///     The installation a home belongs to: the home with the bundle and keg
+    ///     suffixes <see cref="Probe" /> accepts stripped. A plain home is its own
+    ///     installation root; <c>Foo.jdk/Contents/Home</c> belongs to
+    ///     <c>Foo.jdk</c>, and a Homebrew image to its versioned keg.
+    /// </summary>
+    internal static string GetInstallationRoot(string homeDirectory)
+    {
+        var home = Path.TrimEndingDirectorySeparator(homeDirectory);
+        foreach (var suffix in InstallationSuffixes())
+            if (home.Length > suffix.Length &&
+                home.AsSpan(home.Length - suffix.Length).Equals(suffix, PathComparison.Comparison))
+                return Path.TrimEndingDirectorySeparator(home[..^suffix.Length]);
+
+        return home;
+    }
+
+    /// <summary>
+    ///     The directories whose immediate children decide whether the installation
+    ///     at <paramref name="homeDirectory" /> is still reported the way it is:
+    ///     the directory installations are placed in — where siblings appear,
+    ///     disappear and get renamed — and the home's own top level, where the
+    ///     release file lives. The former is omitted when the installation root
+    ///     has no parent. Callers watch these without recursion, so an
+    ///     installation's size never matters.
+    /// </summary>
+    internal static IReadOnlyList<string> GetWatchDirectories(string homeDirectory)
+    {
+        var home = Path.TrimEndingDirectorySeparator(homeDirectory);
+        var parent = Path.GetDirectoryName(GetInstallationRoot(home));
+        return parent is null ? [home] : [parent, home];
+    }
+
+    private static IEnumerable<string> InstallationSuffixes()
+    {
+        // Longest first, so a keg bundle is not cut at Contents/Home alone.
+        foreach (var bundle in KegBundleNames)
+            yield return Path.Combine("libexec", bundle, "Contents", "Home");
+        yield return "libexec";
+        yield return Path.Combine("Contents", "Home");
+    }
+
     /// <summary>Searches a validated home for the named executable: <c>bin</c>
     /// first, falling back to the JDK 8 inner JRE layout (<c>jre/bin</c>). On
     /// Windows a missing <c>.exe</c> suffix is tried as well. Null when no

@@ -100,6 +100,51 @@ internal static class TestJdk
         return java;
     }
 
+    /// <summary>
+    ///     Same as <see cref="Create" />, but the fake java executable appends a
+    ///     line to <c>.probes</c> under the home before answering, so tests can
+    ///     count probes without wall-clock assumptions. POSIX only.
+    /// </summary>
+    [UnsupportedOSPlatform("windows")]
+    internal static string CreateCountingProbe(string root, string javaVersion, params string[] segments)
+    {
+        var home = Create(root, javaVersion, segments);
+        InstallCountingProbe(home, javaVersion);
+        return home;
+    }
+
+    /// <summary>Turns an existing fake home into a <see cref="CreateCountingProbe" /> one.</summary>
+    [UnsupportedOSPlatform("windows")]
+    internal static void InstallCountingProbe(string home, string javaVersion)
+    {
+        var java = Path.Combine(home, "bin", JavaHomeLayout.JavaExecutableName);
+        File.WriteAllText(java, $"""
+                                #!/bin/sh
+                                echo x >> "{Path.Combine(home, ".probes")}"
+                                echo "    java.version = {javaVersion}" >&2
+                                echo "    java.runtime.name = ScriptedRuntime" >&2
+                                """);
+        File.SetUnixFileMode(java, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+    }
+
+    /// <summary>How many times the probe of a <see cref="CreateCountingProbe" /> home ran.</summary>
+    internal static int ProbeCount(string home)
+    {
+        var probes = Path.Combine(home, ".probes");
+        return File.Exists(probes) ? File.ReadAllLines(probes).Length : 0;
+    }
+
+    /// <summary>Rewrites the release file of a fake home, leaving its executables untouched.</summary>
+    internal static void SetReleaseVersion(string home, string javaVersion) =>
+        File.WriteAllText(
+            Path.Combine(home, "release"),
+            $"""
+             JAVA_VERSION="{javaVersion}"
+             IMPLEMENTOR="Test Vendor"
+             OS_ARCH="aarch64"
+             """);
+
     /// <summary>Same as <see cref="Create" />, but controls the <c>IMPLEMENTOR</c> value.</summary>
     internal static string CreateWithImplementor(string root, string javaVersion, string implementor,
         params string[] segments)
